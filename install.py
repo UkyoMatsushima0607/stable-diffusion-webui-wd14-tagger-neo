@@ -6,7 +6,6 @@ NAME = "WD14-tagger"
 # import name -> pip package. Everything else the tagger needs ships with
 # Forge Neo itself.
 REQS = {
-    "jsonschema": "jsonschema",
     "pandas": "pandas",
     "cv2": "opencv-python",
 }

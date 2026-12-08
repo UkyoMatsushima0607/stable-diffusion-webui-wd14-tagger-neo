@@ -1,0 +1,266 @@
+""" Taggers that are not in the format of the WD taggers.
+
+Each has its own way to prepare an image and its own file with the tags. What
+is here was taken from the code their authors published with them:
+
+- JoyTag: app.py of the space fancyfeast/joytag
+- CL Tagger: app.py of the space DraconicDragon/cl_tagger
+- Camie Tagger: app/utils/onnx_processing.py in Camais03/camie-tagger-v2
+- PixAI Tagger: preprocess.json in deepghs/pixai-tagger-v0.9-onnx
+"""
+import csv
+import json
+from typing import Dict, List, NamedTuple, Optional, Set, Tuple
+
+import numpy as np
+from PIL import Image
+from huggingface_hub import hf_hub_download
+
+from modules import shared  # pylint: disable=import-error
+from tagger_neo import settings  # pylint: disable=import-error
+from tagger_neo.interrogator import (  # pylint: disable=import-error
+    Interrogator, create_session)
+from tagger_neo.uiset import Confidences  # pylint: disable=import-error
+from . import dbimutils  # pylint: disable=import-error # noqa
+
+Its = settings.InterrogatorSettings
+
+WHITE = (255, 255, 255)
+
+# what the tagger does with a tag depends on its kind: ratings are shown apart,
+# characters have a threshold of their own, all others are general tags
+RATING = 'rating'
+CHARACTER = 'character'
+GENERAL = 'general'
+
+# categories of the csv of PixAI, the same numbers as in that of the WD taggers
+CSV_CATEGORIES = {0: GENERAL, 4: CHARACTER, 9: RATING}
+
+# categories that some of these models have and that are left out, unless the
+# setting for it says otherwise
+DEFAULT_SKIP = settings.DEFAULT_SKIP_CATEGORIES
+
+
+class Spec(NamedTuple):
+    """ how a model wants its images, and what it gives back """
+    # the side of the square image the model takes
+    size: int
+    # pad: on a square of the pad color, then resized
+    # contain: resized to fit, then on a square of the pad color
+    # stretch: resized to the square, whatever the shape of the image
+    fit: str
+    resample: int
+    mean: Tuple[float, float, float]
+    std: Tuple[float, float, float]
+    pad_color: Tuple[int, int, int] = WHITE
+    # channels in the order blue, green, red
+    bgr: bool = False
+    # which of the outputs of the model has the tags
+    output: int = 0
+    # the output are logits, not confidences
+    sigmoid: bool = True
+    # lines, csv, cl or camie
+    tags_format: str = 'lines'
+
+
+def read_tags(path: str, tags_format: str) -> List[Optional[Tuple[str, str]]]:
+    """ (name, category) for every output of the model, None for an output
+    that has no tag. The category is in lower case. """
+    if tags_format == 'lines':
+        with open(path, encoding='utf-8') as file:
+            return [(line.strip(), GENERAL) for line in file if line.strip()]
+
+    if tags_format == 'csv':
+        with open(path, encoding='utf-8', newline='') as file:
+            return [(row['name'], CSV_CATEGORIES.get(int(row['category']),
+                                                     GENERAL))
+                    for row in csv.DictReader(file)]
+
+    with open(path, encoding='utf-8') as file:
+        data = json.load(file)
+
+    if tags_format == 'cl':
+        # {"0": {"tag": "general", "category": "Rating"}, ...}
+        by_index = {int(index): (entry['tag'], entry['category'].lower())
+                    for index, entry in data.items()}
+    elif tags_format == 'camie':
+        mapping = data['dataset_info']['tag_mapping']
+        categories = mapping['tag_to_category']
+        by_index = {int(index): (name, categories.get(name, GENERAL).lower())
+                    for index, name in mapping['idx_to_tag'].items()}
+    else:
+        raise ValueError(f'unknown format of tags: {tags_format}')
+
+    tags = []
+    for index in range(max(by_index) + 1):
+        tag = by_index.get(index)
+        if tag is not None and tag[1] == RATING:
+            # Camie Tagger has rating_general and so on; as the others
+            tag = (tag[0].removeprefix('rating_'), RATING)
+        tags.append(tag)
+    return tags
+
+
+class OnnxTagger(Interrogator):
+    """ a tagger from HuggingFace that is described by a Spec """
+
+    def __init__(self, name: str, repo_id: str, model_path: str,
+                 tags_path: str, spec: Spec) -> None:
+        super().__init__(name)
+        self.repo_id = repo_id
+        self.model_path = model_path
+        self.tags_path = tags_path
+        self.spec = spec
+        self.characters: Set[str] = set()
+        # per kind of tag, the outputs of the model that are of that kind
+        self.ratings: List[Tuple[int, str]] = []
+        self.by_category: Dict[str, List[Tuple[int, str]]] = {}
+
+    def download(self, filename: str) -> str:
+        cache = getattr(shared.opts, 'tagger_hf_cache_dir', Its.hf_cache)
+        return hf_hub_download(
+            repo_id=self.repo_id,
+            filename=filename,
+            cache_dir=cache
+        )
+
+    def load_tags(self) -> None:
+        self.tags = read_tags(self.download(self.tags_path),
+                              self.spec.tags_format)
+        self.ratings = []
+        self.by_category = {}
+        for index, tag in enumerate(self.tags):
+            if tag is None:
+                continue
+            name, category = tag
+            if category == RATING:
+                self.ratings.append((index, name))
+            else:
+                self.by_category.setdefault(category, []).append(
+                    (index, name))
+        self.characters = {
+            name for _, name in self.by_category.get(CHARACTER, [])}
+
+    def character_tags(self) -> Set[str]:
+        return self.characters
+
+    def load(self) -> None:
+        if self.tags is None:
+            self.load_tags()
+
+        print(f'Loading {self.name} model file from {self.repo_id}, '
+              f'{self.model_path}')
+        self.model, device = create_session(self.download(self.model_path))
+        print(f'Loaded {self.name} model from {self.repo_id} ({device})')
+
+    def batch_size(self) -> int:
+        if self.single_only:
+            return 1
+        if self.model is not None and \
+                isinstance(self.model.get_inputs()[0].shape[0], int):
+            return 1
+        return max(1, int(getattr(shared.opts, 'tagger_batch_size', 1)))
+
+    def preprocess(self, image: Image.Image) -> np.ndarray:
+        spec = self.spec
+        size = (spec.size, spec.size)
+        # transparent parts become white
+        image = dbimutils.fill_transparent(image)
+
+        if spec.fit == 'pad':
+            side = max(image.size)
+            square = Image.new('RGB', (side, side), spec.pad_color)
+            square.paste(image, ((side - image.width) // 2,
+                                 (side - image.height) // 2))
+            image = square.resize(size, spec.resample)
+        elif spec.fit == 'contain':
+            scale = spec.size / max(image.size)
+            width = max(1, int(image.width * scale))
+            height = max(1, int(image.height * scale))
+            image = image.resize((width, height), spec.resample)
+            square = Image.new('RGB', size, spec.pad_color)
+            square.paste(image, ((spec.size - width) // 2,
+                                 (spec.size - height) // 2))
+            image = square
+        else:
+            image = image.resize(size, spec.resample)
+
+        pixels = np.asarray(image, dtype=np.float32) / 255
+        pixels = (pixels - np.float32(spec.mean)) / np.float32(spec.std)
+        if spec.bgr:
+            pixels = pixels[:, :, ::-1]
+        # height, width, channel -> channel, height, width
+        return np.ascontiguousarray(pixels.transpose((2, 0, 1)),
+                                    dtype=np.float32)
+
+    def skipped_categories(self) -> Set[str]:
+        skip = getattr(shared.opts, 'tagger_skip_categories', DEFAULT_SKIP)
+        return {x.strip().lower() for x in str(skip).split(',')}
+
+    def predict(self, batch: np.ndarray) -> List[Confidences]:
+        input_name = self.model.get_inputs()[0].name
+        output_name = self.model.get_outputs()[self.spec.output].name
+        output = self.model.run([output_name], {input_name: batch})[0]
+        if self.spec.sigmoid:
+            output = 1 / (1 + np.exp(-np.clip(output, -30, 30)))
+
+        skip = self.skipped_categories()
+        results = []
+        # plain python floats: numpy scalars can not be written to db.json
+        for row in output.astype(np.float64).tolist():
+            ratings = {name: row[index] for index, name in self.ratings}
+            tags = {}
+            for category, outputs in self.by_category.items():
+                if category not in skip:
+                    for index, name in outputs:
+                        tags[name] = row[index]
+            results.append((ratings, tags))
+        return results
+
+
+CLIP_MEAN = (0.48145466, 0.4578275, 0.40821073)
+CLIP_STD = (0.26862954, 0.26130258, 0.27577711)
+IMAGENET_MEAN = (0.485, 0.456, 0.406)
+IMAGENET_STD = (0.229, 0.224, 0.225)
+HALF = (0.5, 0.5, 0.5)
+
+
+def taggers() -> Dict[str, OnnxTagger]:
+    """ the taggers of this module, by their name in the api """
+    resampling = Image.Resampling
+    return {
+        'pixai-tagger-v0.9': OnnxTagger(
+            'PixAI Tagger v0.9',
+            repo_id='deepghs/pixai-tagger-v0.9-onnx',
+            model_path='model.onnx',
+            tags_path='selected_tags.csv',
+            # the outputs are the embedding, the logits and the predictions
+            spec=Spec(448, 'stretch', resampling.BILINEAR, HALF, HALF,
+                      output=2, sigmoid=False, tags_format='csv'),
+        ),
+        'camie-tagger-v2': OnnxTagger(
+            'Camie Tagger v2',
+            repo_id='Camais03/camie-tagger-v2',
+            model_path='camie-tagger-v2.onnx',
+            tags_path='camie-tagger-v2-metadata.json',
+            # the second output are the predictions after its refinement
+            spec=Spec(512, 'contain', resampling.LANCZOS, IMAGENET_MEAN,
+                      IMAGENET_STD, pad_color=(124, 116, 104), output=1,
+                      tags_format='camie'),
+        ),
+        'cl-tagger-1.02': OnnxTagger(
+            'CL Tagger 1.02',
+            repo_id='cella110n/cl_tagger',
+            model_path='cl_tagger_1_02/model.onnx',
+            tags_path='cl_tagger_1_02/tag_mapping.json',
+            spec=Spec(448, 'pad', resampling.BICUBIC, HALF, HALF, bgr=True,
+                      tags_format='cl'),
+        ),
+        'joytag': OnnxTagger(
+            'JoyTag',
+            repo_id='fancyfeast/joytag',
+            model_path='model.onnx',
+            tags_path='top_tags.txt',
+            spec=Spec(448, 'pad', resampling.BICUBIC, CLIP_MEAN, CLIP_STD),
+        ),
+    }

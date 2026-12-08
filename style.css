@@ -41,3 +41,12 @@
     color: #f5f5f5;
 }
 
+/* gradio draws the progress of an interrogation over every output; one is
+   enough, the one above the info text */
+#tab_tagger_neo :not(#tagger-neo-info) > .wrap :is(.progress-text, .progress-level, .meta-text, .meta-text-center) {
+    display: none;
+}
+
+#tagger-neo-info {
+    min-height: 4.5em;
+}

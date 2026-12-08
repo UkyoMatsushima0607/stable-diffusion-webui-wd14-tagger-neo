@@ -18,7 +18,8 @@ except ImportError:
 
 from tagger_neo import interrogator as it_module
 from tagger_neo.interrogator import WaifuDiffusionInterrogator
-from tagger_neo.uiset import Session
+from tagger_neo import dbimutils
+from tagger_neo.uiset import CONFIDENCE_FLOOR, EXISTING, IOData, Session
 
 NAMES = ['general', 'sensitive', 'questionable', 'explicit', '1girl',
          'long_hair', 'solo', '^_^', 'jeanne_d\'arc_(fate)', 'hatsune_miku']
@@ -103,18 +104,20 @@ class BatchTest(unittest.TestCase):
     def tearDown(self):
         self.model.unload()
 
-    def interrogate(self, session=None, model=None, **settings):
+    def interrogate(self, session=None, model=None, existing=EXISTING[0],
+                    keep_files=False, progress=None, **settings):
         """ the directory as the Interrogate button does it; returns the
         session and the contents of the tags files """
         session = session or Session()
-        for file in self.images.glob('*.txt'):
-            file.unlink()
+        if not keep_files:
+            for file in self.images.glob('*.txt'):
+                file.unlink()
         session.query.update_settings(
             0.0, 0.0, 0.0, settings.pop('char_first', False),
             settings.pop('add_rating', False), settings)
-        session.io.update(str(self.images), '', True)
+        session.io.update(str(self.images), '', True, existing)
         self.assertEqual(session.io.err, set())
-        (model or self.model).batch_interrogate(session)
+        (model or self.model).batch_interrogate(session, progress)
         files = {file.stem: file.read_text(encoding='utf-8')
                  for file in sorted(self.images.glob('*.txt'))}
         return session, files
@@ -128,7 +131,7 @@ class BatchTest(unittest.TestCase):
         image = Image.open(self.images / f'{stem}.png')
         tags = self.model.interrogate(image)[1]
         return {name.replace('_', ' ') if name != '^_^' else name: conf
-                for name, conf in tags.items()}
+                for name, conf in tags.items() if conf >= CONFIDENCE_FLOOR}
 
     def test_batches_give_the_result_of_single_images(self):
         shared.opts.tagger_batch_size = 4
@@ -195,11 +198,7 @@ class BatchTest(unittest.TestCase):
         # again, now everything is known from the first run
         self.model.predict = None
         _, again = self.interrogate(session=session)
-        self.assertEqual(set(again), set(files))
-        # confidences below 0.005 are not kept
-        kept = {name: conf for name, conf in
-                self.weights(files['05']).items() if conf >= 0.005}
-        self.assertEqual(self.weights(again['05']), kept)
+        self.assertEqual(again, files)
 
     def test_characters_first_and_rating(self):
         _, files = self.interrogate(char_first=True, add_rating=True)
@@ -208,7 +207,6 @@ class BatchTest(unittest.TestCase):
             self.assertEqual(set(names[:2]),
                              {'hatsune miku', "jeanne d'arc (fate)"})
             self.assertIn(names[-1], NAMES[:4])
-            self.assertEqual(len(names), 7)
 
     def test_database_spares_the_model(self):
         shared.opts.tagger_auto_serde_json = True
@@ -216,15 +214,127 @@ class BatchTest(unittest.TestCase):
         self.assertTrue((self.images / 'db.json').is_file())
         self.model.unload()
 
-        # another session, as after a restart
+        # another session, as after a restart: no model, no file is read
         self.model.load = None
-        _, again = self.interrogate()
-        self.assertEqual(set(again), set(files))
-        for stem, text in files.items():
-            expected = self.weights(text)
-            got = self.weights(again[stem])
-            for name, conf in got.items():
-                self.assertAlmostEqual(conf, expected[name], places=5)
+        read = []
+        get_bytes_hash = IOData.get_bytes_hash
+        IOData.get_bytes_hash = staticmethod(
+            lambda data: (read.append(1), get_bytes_hash(data))[1])
+        try:
+            _, again = self.interrogate()
+            self.assertEqual(again, files)
+            self.assertEqual(read, [])
+
+            # a changed file is read again, and found by its contents
+            os.utime(self.images / '02.png', (1, 1))
+            _, again = self.interrogate()
+            self.assertEqual(again, files)
+            self.assertEqual(read, [1])
+        finally:
+            IOData.get_bytes_hash = get_bytes_hash
+
+    def test_database_of_the_original_is_replaced(self):
+        shared.opts.tagger_auto_serde_json = True
+        db = self.images / 'db.json'
+        db.write_text('{"query": {}, "tag": [], "rating": []}',
+                      encoding='utf-8')
+        session, files = self.interrogate()
+        self.assertEqual(len(files), self.COUNT)
+        self.assertEqual(session.query.err, set())
+        self.assertIn('"version": 2', db.read_text(encoding='utf-8'))
+
+    def test_skip_images_that_have_a_tags_file(self):
+        (self.images / '00.txt').write_text('my own tags', encoding='utf-8')
+        session, files = self.interrogate(existing=EXISTING[1],
+                                          keep_files=True)
+        self.assertEqual(files['00'], 'my own tags')
+        self.assertEqual(len(files), self.COUNT)
+        self.assertEqual(session.io.skipped, 1)
+        self.assertEqual(len(session.query.entries), self.COUNT - 1)
+
+        session, _ = self.interrogate(existing=EXISTING[1], keep_files=True)
+        self.assertEqual(session.io.skipped, self.COUNT)
+        self.assertEqual(session.io.paths, [])
+
+    def test_append_to_a_tags_file(self):
+        (self.images / '00.txt').write_text('my own tags', encoding='utf-8')
+        _, files = self.interrogate(existing=EXISTING[2], keep_files=True)
+        self.assertRegex(files['00'], r'^my own tags, \(.+:0\.\d+\), ')
+
+    def test_progress_and_interrupt(self):
+        seen = []
+        session = Session()
+
+        def progress(done, total):
+            seen.append((done, total))
+            if done == 4:
+                session.interrupted = True
+        _, files = self.interrogate(session=session, progress=progress)
+        self.assertEqual(seen, [(i, self.COUNT) for i in range(1, 5)])
+        # what was done is kept and written
+        self.assertEqual(len(files), 4)
+        self.assertIn('Interrupted after 4 of 11 images', session.output[3])
+
+        # the next one is not interrupted, and has four of them already
+        calls = []
+        predict = self.model.predict
+        self.model.predict = lambda batch: (calls.append(len(batch)),
+                                            predict(batch))[1]
+        _, files = self.interrogate(session=session)
+        self.assertEqual(len(files), self.COUNT)
+        self.assertEqual(len(calls), self.COUNT - 4)
+
+    def test_combine_interrogations(self):
+        session, _ = self.interrogate()
+        first = session.output[1]['hatsune miku']
+        other = local_interrogator(self.root / 'one-image')
+        session.cumulative = True
+        self.interrogate(session=session, model=other)
+        other.unload()
+        self.assertEqual(len(session.query.entries), 2 * self.COUNT)
+        # the same weights in both models: the average stays what it was
+        self.assertAlmostEqual(session.output[1]['hatsune miku'], first,
+                               places=5)
+        session.cumulative = False
+        self.interrogate(session=session)
+        self.assertEqual(len(session.query.entries), self.COUNT)
+
+    def test_single_image(self):
+        image = Image.open(self.images / '03.png')
+        session = Session()
+        session.query.update_settings(0.0, 0.0, 0.0, False, False, {})
+        self.model.interrogate_image(image, session)
+        tags = session.output[1]
+        self.assertEqual(set(tags), set(self.one_by_one('03')))
+
+        # the same image again does not need the model
+        self.model.predict = None
+        self.model.interrogate_image(image, session)
+        self.assertEqual(session.output[1], tags)
+        self.assertEqual(list(self.images.glob('*.txt')), [])
+
+
+class ImageTest(unittest.TestCase):
+    def test_transparency_becomes_white(self):
+        pixels = np.zeros((4, 4, 4), 'uint8')
+        pixels[:2] = (255, 0, 0, 255)
+        image = dbimutils.fill_transparent(Image.fromarray(pixels, 'RGBA'))
+        self.assertEqual(image.mode, 'RGB')
+        self.assertEqual(image.getpixel((0, 0)), (255, 0, 0))
+        self.assertEqual(image.getpixel((0, 3)), (255, 255, 255))
+
+        palette = Image.fromarray(pixels, 'RGBA').convert(
+            'P', palette=Image.Palette.ADAPTIVE)
+        palette.info['transparency'] = palette.getpixel((0, 3))
+        image = dbimutils.fill_transparent(palette)
+        self.assertEqual(image.getpixel((0, 3)), (255, 255, 255))
+
+    def test_opaque_images_stay_as_they_are(self):
+        pixels = np.arange(48, dtype='uint8').reshape((4, 4, 3))
+        image = dbimutils.fill_transparent(Image.fromarray(pixels))
+        self.assertTrue((np.asarray(image) == pixels).all())
+        gray = dbimutils.fill_transparent(Image.fromarray(pixels[:, :, 0]))
+        self.assertEqual(gray.mode, 'RGB')
 
 
 if __name__ == '__main__':

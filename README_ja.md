@@ -42,9 +42,19 @@
 
 *Save to tags files* にチェックがあると、画像ごとにタグを書いた `.txt` ファイルを作ります。保存先は画像と同じ場所か、*Output directory* を入力していればその下です。画面に出る結果は全画像の平均です。重複とみられる画像は *Gallery* タブに並びます。
 
-画像の読み込みと縮小は、モデルが動いている間に複数のスレッドで進めます。RTX 4090 で約100万画素の画像200枚を処理したところ、WD EVA02 Large v3 で毎秒14枚から30枚に、WD14 MOAT v2 で毎秒15枚から59枚になりました。
+*When the tags file exists* で、すでにタグファイルがある画像の扱いを選びます。
 
-WD v3 モデルには複数枚をまとめて渡すこともできます（*Settings* タブの *Images the model is given at once*）。ただし効果は小さく、ビデオメモリを多く使います。WD EVA02 Large v3 では、4枚ずつにすると1枚ずつより10%速くなり、使用量は 2 GB から 3 GB に増えました。8枚ずつは4枚ずつより速くならず、4.8 GB を使いました。
+- **Overwrite**: ファイルを書き直します。
+- **Skip the image**: その画像を対象から外します。解析せず、画面の結果にも含めません。中断したところから続けるときや、手で直したファイルを残したいときに使います。
+- **Append new tags**: ファイルの内容はそのまま残し、まだ入っていないタグだけを末尾に加えます。
+
+進捗は情報欄の上に表示されます。*Interrupt* を押すと処理中の画像を終えたところで止まり、そこまでに済んだ画像のタグファイルは書き出されます。
+
+タブを開いている間は、あるモデルで解析済みの画像をそのモデルでもう一度解析することはありません。設定だけを適用し直すので、すぐに終わります。ファイルは内容で見分けるため、名前を変えたりコピーしたりしても同じものとして扱います。*Settings* タブの *Auto load and save JSON database* を有効にすると、この情報を出力先の `db.json` にも保存し、次回以降も使います。
+
+画像の読み込みと縮小は、モデルが動いている間に複数のスレッドで進めます。RTX 4090 で約100万画素の画像200枚を処理したところ、WD EVA02 Large v3 で毎秒14枚から34枚に、WD14 MOAT v2 で毎秒15枚から68枚になりました。
+
+WD v3 モデルと WD 系以外の tagger には複数枚をまとめて渡すこともできます（*Settings* タブの *Images the model is given at once*）。ただし効果は小さく、ビデオメモリを多く使います。WD EVA02 Large v3 では、4枚ずつにすると1枚ずつより10%速くなり、使用量は 2 GB から 3 GB に増えました。8枚ずつは4枚ずつより速くならず、4.8 GB を使いました。
 
 ### タブ上の設定
 
@@ -61,7 +71,7 @@ WD v3 モデルには複数枚をまとめて渡すこともできます（*Sett
 | Character tags first | キャラクタータグをほかのタグより前に並べます。*Tags* 欄とタグファイルの両方に効きます。 |
 | Add the rating as a tag | 最も確からしい rating（`general`、`sensitive`、`questionable`、`explicit` のいずれか）を最後のタグとして加えます。*Tags* 欄とタグファイルの両方に効きます。 |
 | Additional tags | 常に先頭に追加するタグ。 |
-| Keep tag | 信頼度にかかわらず採用するタグ。通常の文字列です。 |
+| Keep tag | 信頼度にかかわらず採用するタグ。ただし、モデルがほぼ否定しているタグ（信頼度 0.005 未満）は対象外です。通常の文字列です。 |
 | Exclude tag | 採用しないタグ。正規表現で、タグ全体に対して大文字小文字を区別せずに照合します。 |
 | Search tag / Replace tag | タグの置き換え。n 番目の検索式に一致したタグを n 番目の置換タグにします。検索側は Exclude tag と同じ正規表現です。 |
 | Multi string search | 入力した文字列のいずれかを含むタグだけを表示します。*Move visible tags to ...* は表示中のタグを Keep / Exclude に追加します。 |
@@ -75,10 +85,10 @@ WD v3 モデルには複数枚をまとめて渡すこともできます（*Sett
 | --- | --- |
 | Tag file output format: タグファイルの名前。`[name]`、`[extension]`、`[hash:<アルゴリズム>]`、`[output_extension]` が置き換えられます。 | `[name].[output_extension]` |
 | Maximum number of tags to be shown in the UI: 画面に表示するタグの最大数 | 100 |
-| Images the model is given at once: フォルダの一括解析でモデルに一度に渡す枚数。複数枚を受け取れるのは WD v3 モデルだけです。増やすと少し速くなり、ビデオメモリを多く使います。 | 1 |
+| Images the model is given at once: フォルダの一括解析でモデルに一度に渡す枚数。WD14 v2 と ML-Danbooru のモデルは1枚ずつしか受け取れません。増やすと少し速くなり、ビデオメモリを多く使います。 | 1 |
+| Categories of tags that are left out: 除外するタグのカテゴリ（カンマ区切り）。WD tagger よりカテゴリの多い tagger 向けです。 | `artist, meta, year, quality, model` |
 | Glob recursively with input directory pattern: 入力パターンを再帰的に展開する | オン |
-| Auto load and save JSON database: 一括解析の信頼度を出力先の `db.json` に保存し、次回はモデルを動かさずに済ませる | オフ |
-| Store images in database: 画像をデータベースに保持する | オフ |
+| Auto load and save JSON database: 一括解析の信頼度を出力先の `db.json` に保存し、次回はモデルを動かさずに済ませる。変更のない画像はファイルを読むこともしません | オフ |
 | Write weights to tags files: タグファイルに重みも書く | オフ |
 | Console log tag counts per file, no progress bar: ファイルごとのタグ数をコンソールに出す（進捗バーなし） | オフ |
 | Use spaces instead of underscore: アンダースコアを空白にする | オン |
@@ -102,8 +112,27 @@ WD v3 モデルには複数枚をまとめて渡すこともできます（*Sett
 | WD14 ViT v2 | `wd-v1-4-vit-tagger-v2` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-v1-4-vit-tagger-v2) |
 | ML-Danbooru Caformer dec-5-97527 | `mld-caformer.dec-5-97527` | [deepghs](https://huggingface.co/deepghs/ml-danbooru-onnx) |
 | ML-Danbooru TResNet-D 6-30000 | `mld-tresnetd.6-30000` | [deepghs](https://huggingface.co/deepghs/ml-danbooru-onnx) |
+| PixAI Tagger v0.9 | `pixai-tagger-v0.9` | [PixAI](https://huggingface.co/pixai-labs/pixai-tagger-v0.9)、ONNX 版は [deepghs](https://huggingface.co/deepghs/pixai-tagger-v0.9-onnx) |
+| Camie Tagger v2 | `camie-tagger-v2` | [Camais03](https://huggingface.co/Camais03/camie-tagger-v2) |
+| CL Tagger 1.02 | `cl-tagger-1.02` | [cella110n](https://huggingface.co/cella110n/cl_tagger) |
+| JoyTag | `joytag` | [fancyfeast](https://huggingface.co/fancyfeast/joytag) |
 
 ダウンロードしたモデルは HuggingFace のキャッシュフォルダに保存されます。環境変数 `HF_HOME` を自分で設定していない限り、Forge Neo はこれを WebUI の `models/diffusers` にします。設定で変更できます。
+
+### WD 系以外の tagger
+
+最後の4つは WD tagger ではなく、扱えるタグも想定されているしきい値も異なります。モデルを選んでもタブのしきい値は変わらないので、自分で設定してください。
+
+| モデル | タグ | 作者が示すしきい値 | ダウンロード | ライセンス |
+| --- | --- | --- | --- | --- |
+| PixAI Tagger v0.9 | 13461個: 一般タグとキャラクター3720個。レーティングなし。 | 0.3、キャラクターは 0.85 | 1.3 GB | Apache 2.0 |
+| Camie Tagger v2 | 70527個: 一般、キャラクター26968個、作品、作者、メタ、年、レーティング | タグを多めにするなら 0.49、誤りを減らすなら 0.61 | 0.8 GB | GPL 3.0 |
+| CL Tagger 1.02 | 51213個: 一般、キャラクター20588個、作品、作者、メタ、品質、モデル、レーティング | 0.55、キャラクターは 0.6 | 1.4 GB | Apache 2.0 |
+| JoyTag | 5813個、カテゴリの区別なし（少数含まれるキャラクター名や作品名も通常のタグ扱い）。レーティングなし。 | 0.4 | 0.4 GB | Apache 2.0 |
+
+- WD tagger にないカテゴリのうち、作品名（copyright）は通常のタグとして出力します。作者、メタ、年、品質、モデルは、キャプションには不要なことが多いので除外します。*Settings* タブの *Categories of tags that are left out* で変更できます。
+- レーティングのないモデルでは *Add the rating as a tag* を有効にしても何も追加されません。キャラクターのないモデルでは、キャラクター用のしきい値と *Character tags first* は効きません。
+- モデルは初めて使うときにダウンロードされ、この拡張機能には含まれません。ライセンスは各作者のものが適用されます。
 
 ### ローカルモデル
 
@@ -198,6 +227,7 @@ Forge Neo で動かすための変更:
 - **API のキュー機能**（`queue` と `name_in_queue`）。解析は1リクエストに1レスポンスです。
 - WD14 v1 モデル。
 - オリジナル版の `shell_scripts` フォルダとコントリビューションガイド。
+- 設定項目 *Store images in database*。
 
 動作が変わったもの:
 
@@ -206,15 +236,19 @@ Forge Neo で動かすための変更:
 - キャラクタータグに専用のしきい値があります。
 - タブ上の設定は解析する時点で読み取ります。オリジナル版は入力欄を離れるたびにサーバーへ送る作りで、画面の表示とずれることがあり、画像生成中は終わるまで待たされました。
 - *Multi string search* は正規表現ではなく、入力した文字列そのものを探します。
-- JSON データベース（`db.json`）は既定でオフです。
+- JSON データベース（`db.json`）は既定でオフです。形式も独自のものになりました。画像ごとにファイルのサイズ・更新日時・チェックサムを、チェックサムごとに各モデルの信頼度を記録します。オリジナル版の `db.json` は読み込まず、置き換えます。
+- 信頼度 0.005 未満のタグは最初に捨てます。もともと表示されないタグですが、以前は *Keep tag* で採用できました。
+- *Combine interrogations* は、チェックを入れてからの解析をすべて合算します。オリジナル版で合算されるのは、キャッシュから読んだ結果だけでした。
 - `models/TaggerOnnx` 内のフォルダは、名前を問わずローカルモデルとして扱います。
 
 追加したもの:
 
-- WD v3 モデル。
+- WD v3 モデル、PixAI Tagger v0.9、Camie Tagger v2、CL Tagger 1.02、JoyTag。
 - コピーボタン付きの *Tags* 欄。
 - API の `character_threshold`。
 - フォルダの一括解析で画像を複数スレッドで読み込み、2〜4倍速くなりました。
+- フォルダの一括解析の進捗表示と *Interrupt* ボタン。
+- *When the tags file exists*: 既存のタグファイルを上書きする、画像をスキップする、追記する、から選べます。
 - 解析結果をブラウザのセッションごとに持ちます。オリジナル版は全体で1つを共有していたため、2つのタブや2人の利用者が互いの結果を見たり書き換えたりしていました。
 - WebUI なしで動くテスト: `python -m unittest discover -s tests -t .`
 - *Character tags first* と *Add the rating as a tag*。
@@ -224,5 +258,6 @@ Forge Neo で動かすための変更:
 - オリジナルの拡張機能は [toriato](https://github.com/toriato/stable-diffusion-webui-wd14-tagger) によるもので、このフォークの元になったフォークは [picobyte](https://github.com/picobyte/stable-diffusion-webui-wd14-tagger) がメンテナンスしていました。
 - WD tagger モデルは [SmilingWolf](https://huggingface.co/SmilingWolf) によるもので、画像の前処理はそのモデルのデモから取り入れています。
 - ML-Danbooru モデルの ONNX 版は [deepghs](https://huggingface.co/deepghs/ml-danbooru-onnx) が公開しています。
+- PixAI Tagger は [PixAI](https://huggingface.co/pixai-labs/pixai-tagger-v0.9)、Camie Tagger は [Camais03](https://huggingface.co/Camais03/camie-tagger-v2)、CL Tagger は [cella110n](https://huggingface.co/cella110n/cl_tagger)、JoyTag は [fancyfeast](https://huggingface.co/fancyfeast/joytag) によるものです。画像の前処理は各作者のコードに合わせています。
 
 オリジナル版は著作権について「パブリックドメイン（`dbimutils.py` などの借用部分を除く）」と記載しています。

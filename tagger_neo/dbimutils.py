@@ -6,6 +6,11 @@ from PIL import Image
 
 
 def fill_transparent(image: Image.Image, color='WHITE'):
+    """ the image as RGB, on a white background where it is transparent """
+    if image.mode not in ('RGBA', 'LA', 'PA') and \
+            'transparency' not in image.info:
+        # most images: nothing to fill, which saves two copies of the image
+        return image.convert('RGB')
     image = image.convert('RGBA')
     new_image = Image.new('RGBA', image.size, color)
     new_image.paste(image, mask=image)

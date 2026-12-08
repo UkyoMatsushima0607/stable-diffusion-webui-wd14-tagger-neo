@@ -11,6 +11,7 @@ default_onnx_path = Path(models_path, 'TaggerOnnx')
 from tagger_neo.preset import Preset  # pylint: disable=import-error
 from tagger_neo.interrogator import Interrogator, MLDanbooruInterrogator  # pylint: disable=E0401 # noqa: E501
 from tagger_neo.interrogator import WaifuDiffusionInterrogator  # pylint: disable=E0401 # noqa: E501
+from tagger_neo.taggers import taggers  # pylint: disable=import-error
 
 preset = Preset(Path(scripts.basedir(), 'presets'))
 
@@ -33,6 +34,8 @@ interrogators: Dict[str, Interrogator] = {
     **wd_tagger('WD14 ConvNeXTV2 v2', 'wd-v1-4-convnextv2-tagger-v2'),
     **wd_tagger('WD14 ConvNeXT v2', 'wd-v1-4-convnext-tagger-v2'),
     **wd_tagger('WD14 ViT v2', 'wd-v1-4-vit-tagger-v2'),
+    # taggers of other makers, each with tags and categories of its own
+    **taggers(),
     'mld-caformer.dec-5-97527': MLDanbooruInterrogator(
         'ML-Danbooru Caformer dec-5-97527',
         repo_id='deepghs/ml-danbooru-onnx',

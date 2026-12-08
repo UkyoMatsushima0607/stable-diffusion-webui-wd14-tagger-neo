@@ -3,6 +3,7 @@ import os
 import sys
 import json
 from collections import deque
+from io import BytesIO
 from concurrent.futures import ThreadPoolExecutor
 from re import match as re_match
 from threading import Lock
@@ -15,7 +16,8 @@ from huggingface_hub import hf_hub_download
 
 from modules import shared
 from tagger_neo import settings  # pylint: disable=import-error
-from tagger_neo.uiset import IOData, Session  # pylint: disable=import-error
+from tagger_neo.uiset import (  # pylint: disable=import-error
+    BatchItem, Confidences, Entry, IOData, Session, above_floor)
 from . import dbimutils  # pylint: disable=import-error # noqa
 
 Its = settings.InterrogatorSettings
@@ -23,12 +25,6 @@ Its = settings.InterrogatorSettings
 # categories in the selected_tags.csv of the WD taggers
 CATEGORY_CHARACTER = 4
 CATEGORY_RATING = 9
-
-# what an interrogator returns for one image
-Confidences = Tuple[
-    Dict[str, float],  # rating confidences
-    Dict[str, float]  # tag confidences
-]
 
 # threads that read and resize the images of a batch, next to the model
 PREPARE_THREADS = min(8, os.cpu_count() or 1)
@@ -104,19 +100,6 @@ class Interrogator:
     """ Interrogator class for tagger. It holds the model, which is shared;
     what is asked and the results are in the Session of the caller. """
 
-    @staticmethod
-    def load_image(path: str) -> Image:
-        try:
-            return Image.open(path)
-        except FileNotFoundError:
-            print(f'${path} not found')
-        except UnidentifiedImageError:
-            # just in case, user has mysterious file...
-            print(f'${path} is not a  supported image type')
-        except ValueError:
-            print(f'${path} is not readable or StringIO')
-        return None
-
     def __init__(self, name: str) -> None:
         self.name = name
         self.model = None
@@ -187,6 +170,18 @@ class Interrogator:
 
         return unloaded
 
+    @staticmethod
+    def open_image(data: bytes, path) -> Optional[Image.Image]:
+        """ an image from the contents of its file, None if it is not one """
+        try:
+            return Image.open(BytesIO(data))
+        except UnidentifiedImageError:
+            # just in case, user has mysterious file...
+            print(f'{path} is not a supported image type')
+        except (ValueError, OSError) as err:
+            print(f'{path} is not readable: {err}')
+        return None
+
     def prepare_filters(self, session: Session) -> None:
         """ character tags have their own threshold, also for results that
         come from db.json without the model being loaded """
@@ -195,162 +190,153 @@ class Interrogator:
         session.query.character_tags.update(self.character_tags())
 
     def interrogate_image(self, image: Image, session: Session) -> None:
+        """ a single image from the ui """
         query = session.query
-        sha = IOData.get_bytes_hash(image.tobytes())
-        query.clear(1 - session.cumulative)
+        query.start(session.cumulative)
         self.prepare_filters(session)
 
-        fi_key = sha + self.name
-        count = 0
-
-        if fi_key in query.query:
-            # this file was already queried for this interrogator.
-            query.single_data(fi_key)
-        else:
-            # single process
-            count += 1
-            data = ('', '', fi_key) + self.interrogate(image)
-            # When drag-dropping an image, the path [0] is not known
+        # When drag-dropping an image there is no path, so it is known by
+        # its pixels
+        key = (IOData.get_bytes_hash(image.tobytes()), self.name)
+        result = query.cached_single(key)
+        if result is None:
+            result = above_floor(self.interrogate(image))
+            query.store_single(key, result)
             if session.unload_after:
                 self.unload()
 
-            query.apply_filters(data)
+        query.entries[key + ('',)] = Entry('', None, *result)
+        session.output = query.finalize()
 
-        for got in query.in_db.values():
-            query.apply_filters(got)
+    def prepare_image(self, item: BatchItem, session: Session):
+        """ Everything for an image of a batch that does not need the model.
+        Runs in a worker thread. Returns None if the image can not be read,
+        else what identifies the file, and the preprocessed image if it has
+        to go to the model.
 
-        session.output = query.finalize(count)
-
-    def prepare_image(
-        self, index: int, session: Session
-    ) -> Optional[Tuple[str, ndarray]]:
-        """ everything for an image of a batch that does not need the model:
-        read it, hash it and, if it was not interrogated before, preprocess
-        it. Runs in a worker thread. Returns None if it can not be read. """
-        entry = session.io.paths[index]
-        path = entry[0]
-        image = None
+        A file with the size and time it had before is not read at all, and
+        only an image that was not interrogated before is decoded. """
+        query = session.query
         try:
-            if len(entry) > 3:
-                # known from an earlier run over the same files
-                image_hash = entry[3]
-                if len(entry) > 4:
-                    image = entry[4]
+            stat = item.path.stat()
+            known = query.images.get(item.rel)
+            data = None
+            if known is not None and known[:2] == (stat.st_size,
+                                                   stat.st_mtime_ns):
+                digest = known[2]
             else:
-                image = Interrogator.load_image(path)
-                if image is None:
-                    return None
+                data = item.path.read_bytes()
+                digest = IOData.get_bytes_hash(data)
+            identity = (stat.st_size, stat.st_mtime_ns, digest)
 
-                image_hash = IOData.get_bytes_hash(image.tobytes())
-                # if outputpath is '', no tags file will be written
-                output_dir = entry[2]
-                if output_dir:
-                    output_dir.mkdir(0o755, True, True)
-                    # next iteration we don't need to create the directory
-                    entry[2] = ''
-                entry.append(image_hash)
-                if getattr(shared.opts, 'tagger_store_images', False):
-                    entry.append(image)
+            if query.cached(digest, self.name) is not None:
+                return identity, None
 
-            if image_hash + self.name in session.query.query:
-                # this file was already queried for this interrogator.
-                return image_hash, None
-
+            if data is None:
+                data = item.path.read_bytes()
+            image = self.open_image(data, item.path)
             if image is None:
-                image = Interrogator.load_image(path)
-                if image is None:
-                    return None
+                return None
             self.ensure_loaded()
-            return image_hash, self.preprocess(image)
+            return identity, self.preprocess(image)
         except OSError as err:
-            # truncated or otherwise broken image files
-            print(f'{path} could not be read: {err}')
+            # also truncated or otherwise broken image files
+            print(f'{item.path} could not be read: {err}')
             return None
 
-    def batch_interrogate(self, session: Session) -> None:
+    def batch_interrogate(self, session: Session, progress=None) -> None:
         """ Interrogate all images in the input list. Worker threads read and
-        resize the images, this thread hands them to the model several at a
-        time and stores the results in the order of the list. """
+        resize the images, this thread hands them to the model and stores
+        the results in the order of the list.
+
+        progress(done, total) is called along the way; setting
+        session.interrupted ends it with the images done so far. """
         query = session.query
         paths = session.io.paths
-        query.clear(1 - session.cumulative)
+        query.start(session.cumulative)
         self.prepare_filters(session)
+        session.interrupted = False
 
         verb = getattr(shared.opts, 'tagger_verbose', True)
-        count = len(query.query)
         total = len(paths)
+        done = 0
 
-        # images waiting for the model: (path, tags file, key, array)
+        # images waiting for the model: (item, sha256, array)
         waiting = []
 
+        def add(item: BatchItem, digest: str, result: Confidences) -> None:
+            path = str(item.path.absolute())
+            query.entries[(digest, self.name, path)] = Entry(
+                path, item.tags_file, *result)
+
         with ThreadPoolExecutor(PREPARE_THREADS) as pool, \
-                tqdm(total=total, disable=verb, desc='Tags') as progress:
+                tqdm(total=total, disable=verb, desc='Tags') as bar:
+
+            def advance(count: int) -> None:
+                nonlocal done
+                done += count
+                bar.update(count)
+                if progress is not None:
+                    progress(done, total)
 
             def flush() -> None:
                 if not waiting:
                     return
-                results = self.predict_all([x[3] for x in waiting])
-                for (abspath, out_path, fi_key, _), result in \
-                        zip(waiting, results):
-                    data = (abspath, out_path, fi_key) + result
-                    # also the tags can indicate that the image is a duplicate
-                    no_floats = sorted(
-                        filter(lambda x: not isinstance(x[0], float),
-                               data[3].items()), key=lambda x: x[0])
-                    sorted_tags = ','.join(
-                        f'({k},{v:.1f})' for (k, v) in no_floats)
-                    query.image_dups[sorted_tags].add(abspath)
-                    query.apply_filters(data)
-                    query.had_new = True
-                progress.update(len(waiting))
+                results = self.predict_all([x[2] for x in waiting])
+                for (item, digest, _), result in zip(waiting, results):
+                    result = above_floor(result)
+                    query.store(digest, self.name, result)
+                    add(item, digest, result)
+                advance(len(waiting))
                 waiting.clear()
 
             prepared = deque()
             submitted = 0
-            while True:
+            while not session.interrupted:
                 # stay ahead of the model, without holding all images of a
                 # large directory in memory
                 ahead = PREPARE_THREADS + 2 * self.batch_size()
                 while submitted < total and len(prepared) < ahead:
-                    prepared.append((submitted, pool.submit(
-                        self.prepare_image, submitted, session)))
+                    prepared.append((paths[submitted], pool.submit(
+                        self.prepare_image, paths[submitted], session)))
                     submitted += 1
                 if not prepared:
                     break
 
-                index, future = prepared.popleft()
+                item, future = prepared.popleft()
                 got = future.result()
                 if got is None:
-                    progress.update(1)
+                    advance(1)
                     continue
 
-                image_hash, array = got
-                path, out_path = paths[index][:2]
-                query.image_dups[image_hash].add(path)
-                abspath = str(path.absolute())
-                fi_key = image_hash + self.name
+                identity, array = got
+                digest = identity[2]
+                if query.images.get(item.rel) != identity:
+                    query.images[item.rel] = identity
+                    query.had_new = True
 
-                if any(x[2] == fi_key for x in waiting):
-                    # the same image twice: store the first one, so that
-                    # this one is found below
-                    flush()
-
-                if fi_key in query.query:
-                    # this file was already queried and stored
-                    i = query.get_index(fi_key, abspath)
-                    query.in_db[(i, abspath)] = (abspath, out_path, '', {}, {})
-                    progress.update(1)
+                result = query.cached(digest, self.name)
+                if result is not None:
+                    # interrogated before, or the same file as another one
+                    add(item, digest, result)
+                    advance(1)
                 else:
-                    waiting.append((abspath, out_path, fi_key, array))
+                    waiting.append((item, digest, array))
                     if len(waiting) >= self.batch_size():
                         flush()
             flush()
+            for _, future in prepared:
+                future.cancel()
 
         if session.unload_after:
             self.unload()
 
-        count = len(query.query) - count
-        session.output = query.finalize_batch(count)
+        query.write_json()
+        session.output = query.finalize()
+        if session.interrupted:
+            ratings, tags, lost, info = session.output
+            session.output = (ratings, tags, lost, (
+                f'Interrupted after {done} of {total} images. ') + info)
 
 
 class WaifuDiffusionInterrogator(Interrogator):

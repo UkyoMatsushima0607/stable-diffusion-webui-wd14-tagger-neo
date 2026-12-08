@@ -1,10 +1,12 @@
 """ What becomes of the confidences of a model: thresholds, keep, exclude,
 replace and the order of the tags. No model is needed for these. """
 import copy
+import tempfile
 import unittest
+from pathlib import Path
 
 from modules import shared  # pylint: disable=import-error
-from tagger_neo.uiset import QData, Session
+from tagger_neo.uiset import EXISTING, Entry, QData, Session
 
 RATINGS = {'general': 0.1, 'sensitive': 0.7, 'questionable': 0.15,
            'explicit': 0.05}
@@ -29,9 +31,10 @@ def run(tags=None, threshold=0.35, char_threshold=0.85, frac=0.05,
     query.character_tags.update(CHARACTERS)
     query.update_settings(threshold, char_threshold, frac, char_first,
                           add_rating, tag_inputs)
-    query.clear(0)
-    query.apply_filters(('', '', '', dict(RATINGS), dict(tags or TAGS)))
-    return (query,) + query.finalize(1)
+    query.entries = {
+        ('image', 'model', ''): Entry('', None, dict(RATINGS),
+                                      dict(tags or TAGS))}
+    return (query,) + query.finalize()
 
 
 class FilterTest(unittest.TestCase):
@@ -89,7 +92,7 @@ class FilterTest(unittest.TestCase):
 
     def test_warnings(self):
         info = run(keep='hat', exclude='hat')[4]
-        self.assertIn('"hat" is both in', info)
+        self.assertIn('"hat" is both in exclude and keep tags', info)
 
         info = run(search='a, b', replace='c')[4]
         self.assertIn('Unequal number of search and replace tags', info)
@@ -123,13 +126,71 @@ class FilterTest(unittest.TestCase):
     def test_fraction_of_images(self):
         query = QData()
         query.update_settings(0.35, 0.85, 0.6, False, False, {})
-        query.apply_filters(('', '', '', {}, {'1girl': 0.9, 'hat': 0.9}))
-        query.apply_filters(('', '', '', {}, {'1girl': 0.7, 'hat': 0.1}))
-        _, tags, lost, _ = query.finalize(2)
+        query.entries = {
+            ('a', 'model', ''): Entry('', None, {}, {'1girl': 0.9, 'hat': 0.9}),
+            ('b', 'model', ''): Entry('', None, {}, {'1girl': 0.7, 'hat': 0.1}),
+        }
+        _, tags, lost, _ = query.finalize()
         self.assertEqual(list(tags), ['1girl'])
         self.assertAlmostEqual(tags['1girl'], 0.8)
         # in half of the images, which is less than the 0.6 asked for
         self.assertIn('hat', lost)
+
+
+    def test_tags_the_model_rules_out(self):
+        _, _, tags, lost, _ = run(dict(TAGS, tail=0.004), threshold=0,
+                                  keep='tail')
+        self.assertNotIn('tail', tags)
+        self.assertNotIn('tail', lost)
+
+
+class TagsFileTest(unittest.TestCase):
+    def setUp(self):
+        shared.opts.reset()
+        self.tmp = tempfile.TemporaryDirectory()  # pylint: disable=R1732
+        self.file = Path(self.tmp.name) / 'sub' / 'image.txt'
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def write(self, existing, **settings):
+        query = QData()
+        query.existing = existing
+        query.update_settings(0.35, 0.85, 0.05, False, False, settings)
+        tags = {name: conf for name, conf in TAGS.items()
+                if name not in CHARACTERS}
+        query.entries = {('image', 'model', 'image.png'): Entry(
+            'image.png', self.file, dict(RATINGS), tags)}
+        query.finalize()
+        return self.file.read_text(encoding='utf-8')
+
+    def test_overwrite(self):
+        self.assertEqual(self.write(EXISTING[0]),
+                         '1girl, long hair, smile (test), ^_^, outdoors')
+        self.file.write_text('my own, tags', encoding='utf-8')
+        self.assertEqual(self.write(EXISTING[0], exclude='outdoors'),
+                         '1girl, long hair, smile (test), ^_^')
+
+    def test_append(self):
+        # the folder and the file are made if they are not there
+        self.assertEqual(self.write(EXISTING[2], exclude='.*hair'),
+                         '1girl, smile (test), ^_^, outdoors')
+        self.file.write_text('my own, 1girl , ^_^,', encoding='utf-8')
+        self.assertEqual(
+            self.write(EXISTING[2]),
+            'my own, 1girl , ^_^, long hair, smile (test), outdoors')
+        # nothing new: the file is left as it is
+        self.assertEqual(
+            self.write(EXISTING[2]),
+            'my own, 1girl , ^_^, long hair, smile (test), outdoors')
+
+    def test_append_with_weights(self):
+        shared.opts.tagger_weighted_tags_files = True
+        self.file.parent.mkdir()
+        self.file.write_text('(1girl:0.5), hat', encoding='utf-8')
+        text = self.write(EXISTING[2])
+        self.assertTrue(text.startswith('(1girl:0.5), hat, (long hair:0.8)'))
+        self.assertEqual(text.count('1girl'), 1)
 
 
 class SessionTest(unittest.TestCase):

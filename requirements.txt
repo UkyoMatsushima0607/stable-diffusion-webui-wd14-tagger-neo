@@ -1,4 +1,3 @@
-jsonschema
 huggingface_hub
 numpy
 onnxruntime

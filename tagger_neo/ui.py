@@ -14,7 +14,7 @@ from modules.call_queue import wrap_gradio_gpu_call  # pylint: disable=import-er
 
 from tagger_neo import utils  # pylint: disable=import-error
 from tagger_neo.interrogator import Interrogator as It  # pylint: disable=E0401
-from tagger_neo.uiset import QData, Session  # pylint: disable=import-error
+from tagger_neo.uiset import EXISTING, QData, Session  # pylint: disable=import-error # noqa: E501
 
 TAG_INPUTS = ["add", "keep", "exclude", "search", "replace"]
 COMMON_OUTPUT = Tuple[
@@ -72,14 +72,17 @@ def find_interrogator(name: str) -> Optional[It]:
                 None)
 
 
-def on_interrogate(
-    session: Session, input_glob: str, output_dir: str, save_tags: bool,
-    name: str, filt: str, *settings
-) -> COMMON_OUTPUT:
-    apply_settings(session, *settings)
+def on_interrogate(progress=gr.Progress(), *args) -> COMMON_OUTPUT:
+    """ a directory of images. gradio puts the progress in front of the
+    inputs of the event, which are: session, input_glob, output_dir,
+    save_tags, existing, name, filt and the settings. """
+    (session, input_glob, output_dir, save_tags, existing, name,
+     filt) = args[:7]
+    apply_settings(session, *args[7:])
 
     # input glob should always be rechecked for new files
-    session.io.update(input_glob or '', output_dir or '', bool(save_tags))
+    session.io.update(input_glob or '', output_dir or '', bool(save_tags),
+                      existing)
     if len(session.io.err) > 0:
         return (None,) * 6 + (session.io.error_msg(),)
 
@@ -87,8 +90,24 @@ def on_interrogate(
     if interrogator is None:
         return (None,) * 6 + (f"'{html_esc(str(name))}': invalid interrogator",)
 
-    interrogator.batch_interrogate(session)
-    return search_filter(filt, session)
+    skipped = ''
+    if session.io.skipped:
+        skipped = (f'{session.io.skipped} image(s) that have a tags file '
+                   'were skipped. ')
+        if len(session.io.paths) == 0 and not session.cumulative:
+            return (None,) * 6 + (skipped,)
+
+    def report(done: int, total: int) -> None:
+        progress((done, total), desc='Interrogating', unit='images')
+
+    interrogator.batch_interrogate(session, report)
+    result = search_filter(filt, session)
+    return result[:6] + (skipped + (result[6] or ''),)
+
+
+def on_interrupt(session: Session) -> None:
+    """ ends the interrogation of a directory after the current images """
+    session.interrupted = True
 
 
 def on_gallery(session: Session) -> List:
@@ -238,18 +257,32 @@ def on_ui_tabs():
                                         'to the same path.'
                         )
 
-                        batch_submit = gr.Button(
-                            value='Interrogate',
-                            variant='primary'
-                        )
-                        save_tags = utils.preset.component(
-                            gr.Checkbox,
-                            label='Save to tags files',
-                            value=True
-                        )
+                        with gr.Row():
+                            batch_submit = gr.Button(
+                                value='Interrogate',
+                                variant='primary'
+                            )
+                            batch_interrupt = gr.Button(
+                                value='Interrupt',
+                                elem_id='tagger-neo-interrupt',
+                                scale=0
+                            )
+                        with gr.Row(variant='compact'):
+                            save_tags = utils.preset.component(
+                                gr.Checkbox,
+                                label='Save to tags files',
+                                value=True
+                            )
+                            existing = utils.preset.component(
+                                gr.Dropdown,
+                                label='When the tags file exists',
+                                choices=EXISTING,
+                                value=EXISTING[0]
+                            )
 
                 info = gr.HTML(
                     label='Info',
+                    elem_id='tagger-neo-info',
                     elem_classes=['info']
                 )
 
@@ -511,8 +544,12 @@ def on_ui_tabs():
 
         batch_submit.click(fn=gpu_call(on_interrogate),
                            inputs=[session, input_glob, output_dir,
-                                   save_tags] + common_input,
+                                   save_tags, existing] + common_input,
                            outputs=common_output)
+
+        # not queued: it has to get through while the directory is busy
+        batch_interrupt.click(fn=on_interrupt, inputs=[session], outputs=[],
+                              queue=False, show_progress='hidden')
 
     # the id (and with it the keys in ui-config.json) differs from that of
     # the original extension, the title on the tab does not

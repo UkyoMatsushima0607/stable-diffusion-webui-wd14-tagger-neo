@@ -4,6 +4,9 @@ This fork only supports Stable Diffusion WebUI Forge Neo. See the README for
 the full list of differences from the original extension.
 
 Breaking changes:
+- db.json has a new format, one of the original is not read and is replaced.
+- Tags with a confidence below 0.005 are dropped, also for the keep tags.
+- The setting to store images in the database was removed.
 - DeepDanbooru models, the huge batch query mode and everything else that
   needed TensorFlow were removed, with the --deepdanbooru-projects-path option.
 - The api names of the models are the names of their HuggingFace repositories.
@@ -14,16 +17,24 @@ Breaking changes:
 Other changes:
 - Works with Forge Neo, Gradio 4 and Pydantic 2.
 - WD v3 models; WD EVA02 Large v3 is the default.
+- PixAI Tagger v0.9, Camie Tagger v2, CL Tagger 1.02 and JoyTag, with a
+  setting for the categories of tags that are left out.
 - A threshold of their own for character tags, also in the api.
 - A Tags box with a copy button.
 - The settings of the tab are read when you interrogate.
 - Any folder in models/TaggerOnnx is a local model.
-- A directory of images is read in several threads. The WD v3 models can be
-  given several images at once, which is off by default: it gains little and
+- A directory of images is read in several threads. The WD v3 models and the
+  new taggers can be given several images at once, which is off by default: it gains little and
   takes video memory.
 - Every browser session has its own results.
 - onnxruntime no longer takes more and more video memory.
 - Tests in tests/, that run without the WebUI.
+- Progress and an Interrupt button for a directory of images.
+- A choice of what to do with a tags file that exists: overwrite, skip the
+  image or append.
+- An image is known by the checksum of its file; one with the size and time
+  it had is not read again, and only new images are decoded.
+- Combine interrogations combines all of them, not only cached ones.
 - Removed shell_scripts and CONTRIBUTING.md.
 - Character tags first and the rating as a tag, in the tags box and the tags
   files. A weight threshold of 1 leaves only the character tags.

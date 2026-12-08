@@ -9,6 +9,10 @@ DEFAULT_KAMOJIS = '0_0, (o)_(o), +_+, +_-, ._., <o>_<o>, <|>_<|>, =_=, >_<, 3_3,
 
 DEFAULT_OFF = '[name].[output_extension]'
 
+# The WD taggers only have general tags, characters and ratings; these are
+# what other taggers have on top of that, except for copyright (the series).
+DEFAULT_SKIP_CATEGORIES = 'artist, meta, year, quality, model'
+
 HF_CACHE = os.environ.get('HF_HOME', os.environ.get('HUGGINGFACE_HUB_CACHE',
            str(os.path.join(shared.models_path, 'interrogators'))))
 
@@ -50,11 +54,21 @@ def on_ui_settings():
         info=shared.OptionInfo(
             1.0,
             label='Images the model is given at once, for a directory of '
-                  'images (WD v3 models; more is a little faster and takes '
-                  'more video memory)',
+                  'images (not the WD14 v2 and ML-Danbooru models; more is a '
+                  'little faster and takes more video memory)',
             section=section,
             component=slider_wrapper,
             component_args={"minimum": 1.0, "maximum": 64.0, "step": 1.0},
+        ),
+    )
+    shared.opts.add_option(
+        key='tagger_skip_categories',
+        info=shared.OptionInfo(
+            DEFAULT_SKIP_CATEGORIES,
+            label='Categories of tags that are left out (split by comma). '
+                  'Camie Tagger and CL Tagger have: artist, copyright, meta, '
+                  'year, quality, model',
+            section=section,
         ),
     )
     shared.opts.add_option(
@@ -70,15 +84,8 @@ def on_ui_settings():
         info=shared.OptionInfo(
             False,
             label='Auto load and save JSON database (db.json in the output '
-                  'directory of a batch)',
-            section=section,
-        ),
-    )
-    shared.opts.add_option(
-        key='tagger_store_images',
-        info=shared.OptionInfo(
-            False,
-            label='Store images in database',
+                  'directory of a batch, so that images are interrogated '
+                  'once)',
             section=section,
         ),
     )
