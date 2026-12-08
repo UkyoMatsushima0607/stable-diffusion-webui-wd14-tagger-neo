@@ -27,13 +27,17 @@ CATEGORIES = [9, 9, 9, 9, 0, 0, 0, 0, 4, 4]
 
 def make_model(folder: Path, batch) -> None:
     """ a model in the format of the WD taggers: the confidences depend on
-    the mean color of the image. batch is 1 as for the v2 models, or a
-    name as for the v3 models, that take any number of images. """
+    the color in the middle of the image. (Not on the mean of the whole
+    image: a float32 sum of that many values differs with the number of
+    images and the machine.) batch is 1 as for the v2 models, or a name as
+    for the v3 models, that take any number of images. """
     rng = np.random.default_rng(1)
     weights = (rng.standard_normal((3, len(NAMES))) * 0.02).astype(np.float32)
     graph = helper.make_graph(
         [
-            helper.make_node('ReduceMean', ['input'], ['mean'], axes=[1, 2],
+            helper.make_node('Slice', ['input', 'starts', 'ends', 'axes'],
+                             ['middle']),
+            helper.make_node('ReduceMean', ['middle'], ['mean'], axes=[1, 2],
                              keepdims=0),
             helper.make_node('MatMul', ['mean', 'weights'], ['logits']),
             helper.make_node('Sigmoid', ['logits'], ['output']),
@@ -43,7 +47,10 @@ def make_model(folder: Path, batch) -> None:
             'input', TensorProto.FLOAT, [batch, 448, 448, 3])],
         [helper.make_tensor_value_info(
             'output', TensorProto.FLOAT, [batch, len(NAMES)])],
-        [numpy_helper.from_array(weights, 'weights')],
+        [numpy_helper.from_array(weights, 'weights'),
+         numpy_helper.from_array(np.array([223, 223], np.int64), 'starts'),
+         numpy_helper.from_array(np.array([225, 225], np.int64), 'ends'),
+         numpy_helper.from_array(np.array([1, 2], np.int64), 'axes')],
     )
     model = helper.make_model(
         graph, opset_imports=[helper.make_opsetid('', 13)])
@@ -138,9 +145,8 @@ class BatchTest(unittest.TestCase):
             expected = self.one_by_one(stem)
             got = self.weights(text)
             self.assertEqual(set(got), set(expected))
-            # float32 sums in another order for another number of images
             for name, conf in expected.items():
-                self.assertAlmostEqual(got[name], conf, places=3)
+                self.assertAlmostEqual(got[name], conf, places=5)
 
         # what is shown is the average over the images
         tags = session.output[1]
