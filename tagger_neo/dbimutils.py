@@ -18,46 +18,6 @@ def fill_transparent(image: Image.Image, color='WHITE'):
     return image
 
 
-def resize(pic: Image.Image, size: int, keep_ratio=True) -> Image.Image:
-    if not keep_ratio:
-        target_size = (size, size)
-    else:
-        min_edge = min(pic.size)
-        target_size = (
-            int(pic.size[0] / min_edge * size),
-            int(pic.size[1] / min_edge * size),
-        )
-
-    target_size = (target_size[0] & ~3, target_size[1] & ~3)
-
-    return pic.resize(target_size, resample=Image.Resampling.LANCZOS)
-
-
-def smart_imread(img, flag=cv2.IMREAD_UNCHANGED):
-    """ Read an image, convert to 24-bit if necessary """
-    if img.endswith(".gif"):
-        img = Image.open(img)
-        img = img.convert("RGB")
-        img = cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
-    else:
-        img = cv2.imread(img, flag)
-    return img
-
-
-def smart_24bit(img):
-    """ Convert an image to 24-bit if necessary """
-    if img.dtype is np.dtype(np.uint16):
-        img = (img / 257).astype(np.uint8)
-
-    if len(img.shape) == 2:
-        img = cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
-    elif img.shape[2] == 4:
-        trans_mask = img[:, :, 3] == 0
-        img[trans_mask] = [255, 255, 255, 255]
-        img = cv2.cvtColor(img, cv2.COLOR_BGRA2BGR)
-    return img
-
-
 def make_square(img, target_size):
     """ Make an image square """
     old_size = img.shape[:2]

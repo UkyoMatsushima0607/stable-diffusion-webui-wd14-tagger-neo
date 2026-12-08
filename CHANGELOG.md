@@ -11,6 +11,8 @@ Breaking changes:
 - Picking an interrogator sets the thresholds to those its author gives,
   unless the setting for it is turned off.
 - The setting to store images in the database was removed.
+- The WD14 v2 models, the ML-Danbooru models and the two smallest WD v3
+  models (ConvNeXT and ViT) were removed from the list.
 - DeepDanbooru models, the huge batch query mode and everything else that
   needed TensorFlow were removed, with the --deepdanbooru-projects-path option.
 - The api names of the models are the names of their HuggingFace repositories.

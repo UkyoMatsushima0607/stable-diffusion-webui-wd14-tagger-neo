@@ -1,7 +1,6 @@
 """ Interrogator class and subclasses for tagger """
 import os
 import sys
-import json
 from collections import deque
 from io import BytesIO
 from concurrent.futures import ThreadPoolExecutor
@@ -10,7 +9,7 @@ from threading import Lock
 from typing import Tuple, List, Dict, Set, Optional
 from pandas import read_csv
 from PIL import Image, UnidentifiedImageError
-from numpy import asarray, float32, exp, ndarray, stack
+from numpy import asarray, float32, ndarray, stack
 from tqdm import tqdm
 from huggingface_hub import hf_hub_download
 
@@ -466,62 +465,3 @@ class WaifuDiffusionInterrogator(Interrogator):
             results.append((ratings, tags))
 
         return results
-
-
-class MLDanbooruInterrogator(Interrogator):
-    """ Interrogator for the MLDanbooru model. """
-    def __init__(
-        self,
-        name: str,
-        repo_id: str,
-        model_path: str,
-        tags_path='classes.json',
-    ) -> None:
-        super().__init__(name)
-        self.model_path = model_path
-        self.tags_path = tags_path
-        self.repo_id = repo_id
-
-    def download(self, filename: str) -> str:
-        cache = getattr(shared.opts, 'tagger_hf_cache_dir', Its.hf_cache)
-        return hf_hub_download(
-            repo_id=self.repo_id,
-            filename=filename,
-            cache_dir=cache
-        )
-
-    def load_tags(self) -> None:
-        with open(self.download(self.tags_path), 'r',
-                  encoding='utf-8') as filen:
-            self.tags = json.load(filen)
-
-    def load(self) -> None:
-        if self.tags is None:
-            self.load_tags()
-
-        print(f"Loading {self.name} model file from {self.repo_id}")
-        model_path = self.download(self.model_path)
-
-        self.model, device = create_session(model_path)
-        print(f'Loaded {self.name} model from {model_path} ({device})')
-
-    def preprocess(self, image: Image) -> ndarray:
-        # the size depends on the aspect ratio of the image, which is why
-        # this model gets one image at a time
-        image = dbimutils.fill_transparent(image)
-        image = dbimutils.resize(image, 448)  # TODO CUSTOMIZE
-
-        x = asarray(image, dtype=float32) / 255
-        # HWC -> CHW
-        return x.transpose((2, 0, 1))
-
-    def predict(self, batch: ndarray) -> List[Confidences]:
-        input_ = self.model.get_inputs()[0]
-        output = self.model.get_outputs()[0]
-        # evaluate model
-        y, = self.model.run([output.name], {input_.name: batch})
-
-        # Sigmoid
-        y = 1 / (1 + exp(-y))
-
-        return [({}, dict(zip(self.tags, row))) for row in y.tolist()]

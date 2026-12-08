@@ -54,7 +54,7 @@ def on_ui_settings():
         info=shared.OptionInfo(
             1.0,
             label='Images the model is given at once, for a directory of '
-                  'images (not the WD14 v2 and ML-Danbooru models; more is a '
+                  'images (not local models of the WD14 v2 kind; more is a '
                   'little faster and takes more video memory)',
             section=section,
             component=slider_wrapper,

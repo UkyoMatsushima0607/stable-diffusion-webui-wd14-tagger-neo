@@ -2,7 +2,7 @@
 
 Interrogate booru style tags from a single image or a whole directory of images, inside [Stable Diffusion WebUI Forge - Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo).
 
-[日本語版 README はこちら](README_ja.md) | [README of the original extension](original_readme.md)
+[日本語版 README はこちら](README_ja.md) | [README of the original extension](https://github.com/picobyte/stable-diffusion-webui-wd14-tagger)
 
 This is a fork of [picobyte/stable-diffusion-webui-wd14-tagger](https://github.com/picobyte/stable-diffusion-webui-wd14-tagger), which no longer loads on Forge Neo. It was made to work there and then cleaned up; see [Differences from the original](#differences-from-the-original) for what changed. It is developed and tested on Forge Neo only (neo 2.33.1, Python 3.13). It is not meant for Automatic1111's WebUI or the original Forge: use the original extension there.
 
@@ -52,7 +52,7 @@ The progress is shown above the info text. *Interrupt* stops after the images th
 
 While the tab stays open, an image that was interrogated with a model is not interrogated with it again; only the settings are applied anew, which is quick. A file is recognized by its contents, so renaming or copying it does not matter. With *Auto load and save JSON database* in the *Settings* tab this is also kept in a `db.json` in the output directory, for the next time.
 
-The images are read and resized in several threads while the model works. On an RTX 4090 that took 200 images of about a megapixel from 14 to 34 images per second with WD EVA02 Large v3, and from 15 to 68 with WD14 MOAT v2.
+The images are read and resized in several threads while the model works. On an RTX 4090 that took 200 images of about a megapixel from 14 to 34 images per second with WD EVA02 Large v3. A smaller model gains more: WD14 MOAT v2, which is no longer in the list, went from 15 to 68.
 
 The WD v3 models and the taggers that are not WD taggers can also be given several images at once, see *Images the model is given at once* in the *Settings* tab. That gains little and costs video memory: with WD EVA02 Large v3, 4 images at once were 10% faster than 1 and took 3 GB instead of 2 GB; 8 at once were no faster than 4 and took 4.8 GB.
 
@@ -64,7 +64,7 @@ Every setting is read when you press an *Interrogate* button, so what you see on
 | --- | --- |
 | Interrogator | The model. The list is ordered best first; local models come last. |
 | Weight threshold | A tag needs at least this confidence. At `1` no general tags are returned, which leaves the character tags. |
-| Character tag threshold | The same for tags that name a character, which need more confidence to be right. At `1` no character tags are returned. ML-Danbooru and JoyTag do not tell which tags are characters. |
+| Character tag threshold | The same for tags that name a character, which need more confidence to be right. At `1` no character tags are returned. JoyTag does not tell which tags are characters. |
 | Min tag fraction in batch and interrogations | With several images or combined interrogations: the part of them in which a tag must pass the threshold. |
 | Combine interrogations | Add the next interrogation to the result instead of replacing it, to combine models or images. |
 | Unload model after running | Free the memory of the model after each interrogation. |
@@ -86,7 +86,7 @@ Under *Settings* -> *Tagger*:
 | Tag file output format. `[name]`, `[extension]`, `[hash:<algorithm>]` and `[output_extension]` are replaced. | `[name].[output_extension]` |
 | Maximum number of tags to be shown in the UI. The tags files have all tags above the thresholds. | 100 |
 | Set the thresholds to those of its author when an interrogator is picked | on |
-| Images the model is given at once, for a directory of images. The WD14 v2 and ML-Danbooru models only take one; more is a little faster and takes more video memory. | 1 |
+| Images the model is given at once, for a directory of images. A local model of the WD14 v2 kind only takes one. More is a little faster and takes more video memory. | 1 |
 | Categories of tags that are left out (split by comma), for the taggers that have more categories than the WD taggers | `artist, meta, year, quality, model` |
 | Glob recursively with input directory pattern | on |
 | Auto load and save JSON database: keeps the confidences of a batch in a `db.json` in its output directory, so that a later run does not need the model again, and does not even read the images that did not change | off |
@@ -104,15 +104,6 @@ Under *Settings* -> *Tagger*:
 | WD EVA02 Large v3 (default) | `wd-eva02-large-tagger-v3` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-eva02-large-tagger-v3) |
 | WD ViT Large v3 | `wd-vit-large-tagger-v3` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-vit-large-tagger-v3) |
 | WD SwinV2 v3 | `wd-swinv2-tagger-v3` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-swinv2-tagger-v3) |
-| WD ConvNeXT v3 | `wd-convnext-tagger-v3` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-convnext-tagger-v3) |
-| WD ViT v3 | `wd-vit-tagger-v3` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-vit-tagger-v3) |
-| WD14 MOAT v2 | `wd-v1-4-moat-tagger-v2` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-v1-4-moat-tagger-v2) |
-| WD14 SwinV2 v2 | `wd-v1-4-swinv2-tagger-v2` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-v1-4-swinv2-tagger-v2) |
-| WD14 ConvNeXTV2 v2 | `wd-v1-4-convnextv2-tagger-v2` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-v1-4-convnextv2-tagger-v2) |
-| WD14 ConvNeXT v2 | `wd-v1-4-convnext-tagger-v2` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-v1-4-convnext-tagger-v2) |
-| WD14 ViT v2 | `wd-v1-4-vit-tagger-v2` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-v1-4-vit-tagger-v2) |
-| ML-Danbooru Caformer dec-5-97527 | `mld-caformer.dec-5-97527` | [deepghs](https://huggingface.co/deepghs/ml-danbooru-onnx) |
-| ML-Danbooru TResNet-D 6-30000 | `mld-tresnetd.6-30000` | [deepghs](https://huggingface.co/deepghs/ml-danbooru-onnx) |
 | PixAI Tagger v0.9 | `pixai-tagger-v0.9` | [PixAI](https://huggingface.co/pixai-labs/pixai-tagger-v0.9), as ONNX by [deepghs](https://huggingface.co/deepghs/pixai-tagger-v0.9-onnx) |
 | Camie Tagger v2 | `camie-tagger-v2` | [Camais03](https://huggingface.co/Camais03/camie-tagger-v2) |
 | CL Tagger 1.02 | `cl-tagger-1.02` | [cella110n](https://huggingface.co/cella110n/cl_tagger) |
@@ -123,7 +114,7 @@ Downloaded models are kept in the HuggingFace cache directory. Forge Neo sets th
 
 ### The other taggers
 
-The last five are not WD taggers, and differ in what they know and in the thresholds they were made for. When you pick a model, the thresholds of the tab are set to those its author gives (for the WD taggers 0.35 and 0.85; for ML-Danbooru they stay as they are). *Set the thresholds to those of its author when an interrogator is picked* in the *Settings* tab turns that off. A preset keeps the thresholds it was saved with.
+The last five are not WD taggers, and differ in what they know and in the thresholds they were made for. When you pick a model, the thresholds of the tab are set to those its author gives (for the WD taggers 0.35 and 0.85). *Set the thresholds to those of its author when an interrogator is picked* in the *Settings* tab turns that off. A preset keeps the thresholds it was saved with.
 
 | Model | Tags | Thresholds its author gives | Download | License |
 | --- | --- | --- | --- | --- |
@@ -172,7 +163,6 @@ Measured with `onnxruntime-gpu` 1.32.0, PyTorch 2.14 `cu130` and an RTX 4090, pe
 | Model | CPU | GPU | Video memory while loaded |
 | --- | --- | --- | --- |
 | WD EVA02 Large v3 | 0.83 s | 0.026 s | about 2.1 GB |
-| WD14 MOAT v2 | 0.33 s | 0.02 s | about 1 GB |
 
 The confidences differ slightly between CPU and GPU (less than 0.004 in this test), so a tag right at the threshold can come out differently.
 
@@ -229,13 +219,13 @@ Removed:
 
 - **DeepDanbooru models** and everything that needed TensorFlow, including the *huge batch query* mode and the `--deepdanbooru-projects-path` option. The tagger only runs ONNX models now, and no longer installs TensorFlow.
 - **The queue of the API** (`queue` and `name_in_queue`). An interrogation is one request with one response.
-- The WD14 v1 models.
+- The WD14 v1 and v2 models, the ML-Danbooru models, and the two smallest WD v3 models (ConvNeXT and ViT): the models that are left do better. A WD model can still be used as a [local model](#local-models).
 - The `shell_scripts` folder and the contribution guide of the original.
 - The *Store images in database* setting.
 
 Changed in behavior:
 
-- The names of the models in the API are the names of their HuggingFace repositories. `wd14-vit.v2` for example became `wd-v1-4-vit-tagger-v2`.
+- The names of the models in the API are the names of their HuggingFace repositories. `wd-swinv2-tagger-v3` for example.
 - The default model is WD EVA02 Large v3, not the last one in the list.
 - Character tags have their own threshold.
 - The settings of the tab are read at the moment you interrogate. In the original each field was sent to the server when you left it, which could get out of step with the screen and had to wait for a running image generation.
@@ -263,7 +253,6 @@ Added:
 
 - [toriato](https://github.com/toriato/stable-diffusion-webui-wd14-tagger) wrote the original extension, and [picobyte](https://github.com/picobyte/stable-diffusion-webui-wd14-tagger) maintained the fork this one is based on.
 - [SmilingWolf](https://huggingface.co/SmilingWolf) made the WD tagger models, and the image preprocessing is taken from the demo of those models.
-- The ML-Danbooru models are served as ONNX by [deepghs](https://huggingface.co/deepghs/ml-danbooru-onnx).
 - PixAI Tagger is by [PixAI](https://huggingface.co/pixai-labs/pixai-tagger-v0.9), Camie Tagger by [Camais03](https://huggingface.co/Camais03/camie-tagger-v2), the CL Taggers by [cella110n](https://huggingface.co/cella110n) and JoyTag by [fancyfeast](https://huggingface.co/fancyfeast/joytag). How their images are prepared follows the code of their authors.
 
 The original extension states its copyright as: public domain, except borrowed parts (e.g. `dbimutils.py`).

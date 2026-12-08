@@ -9,7 +9,7 @@ from modules.shared import models_path  # pylint: disable=import-error
 
 default_onnx_path = Path(models_path, 'TaggerOnnx')
 from tagger_neo.preset import Preset  # pylint: disable=import-error
-from tagger_neo.interrogator import Interrogator, MLDanbooruInterrogator  # pylint: disable=E0401 # noqa: E501
+from tagger_neo.interrogator import Interrogator  # pylint: disable=E0401
 from tagger_neo.interrogator import WaifuDiffusionInterrogator  # pylint: disable=E0401 # noqa: E501
 from tagger_neo.taggers import taggers  # pylint: disable=import-error
 
@@ -27,25 +27,8 @@ interrogators: Dict[str, Interrogator] = {
     **wd_tagger('WD EVA02 Large v3', 'wd-eva02-large-tagger-v3'),
     **wd_tagger('WD ViT Large v3', 'wd-vit-large-tagger-v3'),
     **wd_tagger('WD SwinV2 v3', 'wd-swinv2-tagger-v3'),
-    **wd_tagger('WD ConvNeXT v3', 'wd-convnext-tagger-v3'),
-    **wd_tagger('WD ViT v3', 'wd-vit-tagger-v3'),
-    **wd_tagger('WD14 MOAT v2', 'wd-v1-4-moat-tagger-v2'),
-    **wd_tagger('WD14 SwinV2 v2', 'wd-v1-4-swinv2-tagger-v2'),
-    **wd_tagger('WD14 ConvNeXTV2 v2', 'wd-v1-4-convnextv2-tagger-v2'),
-    **wd_tagger('WD14 ConvNeXT v2', 'wd-v1-4-convnext-tagger-v2'),
-    **wd_tagger('WD14 ViT v2', 'wd-v1-4-vit-tagger-v2'),
     # taggers of other makers, each with tags and categories of its own
     **taggers(),
-    'mld-caformer.dec-5-97527': MLDanbooruInterrogator(
-        'ML-Danbooru Caformer dec-5-97527',
-        repo_id='deepghs/ml-danbooru-onnx',
-        model_path='ml_caformer_m36_dec-5-97527.onnx'
-    ),
-    'mld-tresnetd.6-30000': MLDanbooruInterrogator(
-        'ML-Danbooru TResNet-D 6-30000',
-        repo_id='deepghs/ml-danbooru-onnx',
-        model_path='TResnet-D-FLq_ema_6-30000.onnx'
-    ),
 }
 
 

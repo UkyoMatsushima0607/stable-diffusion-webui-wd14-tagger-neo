@@ -2,7 +2,7 @@
 
 [Stable Diffusion WebUI Forge - Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo) 上で、1枚の画像またはフォルダ内の画像全体から booru 形式のタグを抽出する拡張機能です。
 
-[English README](README.md) | [オリジナル版の README](original_readme.md)
+[English README](README.md) | [オリジナル版の README](https://github.com/picobyte/stable-diffusion-webui-wd14-tagger)
 
 [picobyte/stable-diffusion-webui-wd14-tagger](https://github.com/picobyte/stable-diffusion-webui-wd14-tagger) のフォークです。オリジナル版は Forge Neo では読み込めなくなったため、Neo で動くようにした上で整理しました。変更点は[オリジナル版との違い](#オリジナル版との違い)にまとめています。開発と動作確認は Forge Neo のみ（neo 2.33.1、Python 3.13）で行っています。Automatic1111 版 WebUI や元の Forge 向けではないので、そちらではオリジナル版を使ってください。
 
@@ -52,7 +52,7 @@
 
 タブを開いている間は、あるモデルで解析済みの画像をそのモデルでもう一度解析することはありません。設定だけを適用し直すので、すぐに終わります。ファイルは内容で見分けるため、名前を変えたりコピーしたりしても同じものとして扱います。*Settings* タブの *Auto load and save JSON database* を有効にすると、この情報を出力先の `db.json` にも保存し、次回以降も使います。
 
-画像の読み込みと縮小は、モデルが動いている間に複数のスレッドで進めます。RTX 4090 で約100万画素の画像200枚を処理したところ、WD EVA02 Large v3 で毎秒14枚から34枚に、WD14 MOAT v2 で毎秒15枚から68枚になりました。
+画像の読み込みと縮小は、モデルが動いている間に複数のスレッドで進めます。RTX 4090 で約100万画素の画像200枚を処理したところ、WD EVA02 Large v3 で毎秒14枚から34枚になりました。小さいモデルほど効果が大きく、現在は一覧にない WD14 MOAT v2 では毎秒15枚から68枚になりました。
 
 WD v3 モデルと WD 系以外の tagger には複数枚をまとめて渡すこともできます（*Settings* タブの *Images the model is given at once*）。ただし効果は小さく、ビデオメモリを多く使います。WD EVA02 Large v3 では、4枚ずつにすると1枚ずつより10%速くなり、使用量は 2 GB から 3 GB に増えました。8枚ずつは4枚ずつより速くならず、4.8 GB を使いました。
 
@@ -64,7 +64,7 @@ WD v3 モデルと WD 系以外の tagger には複数枚をまとめて渡す�
 | --- | --- |
 | Interrogator | 使うモデル。一覧は精度の高い順で、ローカルモデルは末尾に並びます。 |
 | Weight threshold | タグを採用する信頼度の下限。`1` にすると一般タグを一切出さず、キャラクタータグだけが残ります。 |
-| Character tag threshold | キャラクター名のタグ用の下限。キャラクター名は高い信頼度がないと誤りやすいため、別に設定します。`1` にするとキャラクタータグを一切出しません。ML-Danbooru と JoyTag は、どのタグがキャラクターかを区別しません。 |
+| Character tag threshold | キャラクター名のタグ用の下限。キャラクター名は高い信頼度がないと誤りやすいため、別に設定します。`1` にするとキャラクタータグを一切出しません。JoyTag は、どのタグがキャラクターかを区別しません。 |
 | Min tag fraction in batch and interrogations | 複数の画像、または解析を合算したときに、タグがしきい値を超えている必要がある割合。 |
 | Combine interrogations | 次の解析結果を置き換えずに合算します。複数のモデルや画像を組み合わせるときに使います。 |
 | Unload model after running | 解析のたびにモデルのメモリを解放します。 |
@@ -86,7 +86,7 @@ WD v3 モデルと WD 系以外の tagger には複数枚をまとめて渡す�
 | Tag file output format: タグファイルの名前。`[name]`、`[extension]`、`[hash:<アルゴリズム>]`、`[output_extension]` が置き換えられます。 | `[name].[output_extension]` |
 | Maximum number of tags to be shown in the UI: 画面に表示するタグの最大数。タグファイルには、しきい値を超えたタグがすべて書かれます。 | 100 |
 | Set the thresholds to those of its author when an interrogator is picked: モデルを選んだときに、しきい値を作者の示す値にする | オン |
-| Images the model is given at once: フォルダの一括解析でモデルに一度に渡す枚数。WD14 v2 と ML-Danbooru のモデルは1枚ずつしか受け取れません。増やすと少し速くなり、ビデオメモリを多く使います。 | 1 |
+| Images the model is given at once: フォルダの一括解析でモデルに一度に渡す枚数。WD14 v2 形式のローカルモデルは1枚ずつしか受け取れません。増やすと少し速くなり、ビデオメモリを多く使います。 | 1 |
 | Categories of tags that are left out: 除外するタグのカテゴリ（カンマ区切り）。WD tagger よりカテゴリの多い tagger 向けです。 | `artist, meta, year, quality, model` |
 | Glob recursively with input directory pattern: 入力パターンを再帰的に展開する | オン |
 | Auto load and save JSON database: 一括解析の信頼度を出力先の `db.json` に保存し、次回はモデルを動かさずに済ませる。変更のない画像はファイルを読むこともしません | オフ |
@@ -104,15 +104,6 @@ WD v3 モデルと WD 系以外の tagger には複数枚をまとめて渡す�
 | WD EVA02 Large v3（既定） | `wd-eva02-large-tagger-v3` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-eva02-large-tagger-v3) |
 | WD ViT Large v3 | `wd-vit-large-tagger-v3` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-vit-large-tagger-v3) |
 | WD SwinV2 v3 | `wd-swinv2-tagger-v3` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-swinv2-tagger-v3) |
-| WD ConvNeXT v3 | `wd-convnext-tagger-v3` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-convnext-tagger-v3) |
-| WD ViT v3 | `wd-vit-tagger-v3` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-vit-tagger-v3) |
-| WD14 MOAT v2 | `wd-v1-4-moat-tagger-v2` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-v1-4-moat-tagger-v2) |
-| WD14 SwinV2 v2 | `wd-v1-4-swinv2-tagger-v2` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-v1-4-swinv2-tagger-v2) |
-| WD14 ConvNeXTV2 v2 | `wd-v1-4-convnextv2-tagger-v2` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-v1-4-convnextv2-tagger-v2) |
-| WD14 ConvNeXT v2 | `wd-v1-4-convnext-tagger-v2` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-v1-4-convnext-tagger-v2) |
-| WD14 ViT v2 | `wd-v1-4-vit-tagger-v2` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-v1-4-vit-tagger-v2) |
-| ML-Danbooru Caformer dec-5-97527 | `mld-caformer.dec-5-97527` | [deepghs](https://huggingface.co/deepghs/ml-danbooru-onnx) |
-| ML-Danbooru TResNet-D 6-30000 | `mld-tresnetd.6-30000` | [deepghs](https://huggingface.co/deepghs/ml-danbooru-onnx) |
 | PixAI Tagger v0.9 | `pixai-tagger-v0.9` | [PixAI](https://huggingface.co/pixai-labs/pixai-tagger-v0.9)、ONNX 版は [deepghs](https://huggingface.co/deepghs/pixai-tagger-v0.9-onnx) |
 | Camie Tagger v2 | `camie-tagger-v2` | [Camais03](https://huggingface.co/Camais03/camie-tagger-v2) |
 | CL Tagger 1.02 | `cl-tagger-1.02` | [cella110n](https://huggingface.co/cella110n/cl_tagger) |
@@ -123,7 +114,7 @@ WD v3 モデルと WD 系以外の tagger には複数枚をまとめて渡す�
 
 ### WD 系以外の tagger
 
-最後の5つは WD tagger ではなく、扱えるタグも想定されているしきい値も異なります。モデルを選ぶと、タブのしきい値が作者の示す値に変わります（WD tagger は 0.35 と 0.85。ML-Danbooru では変わりません）。*Settings* タブの *Set the thresholds to those of its author when an interrogator is picked* で無効にできます。プリセットは保存時のしきい値をそのまま読み込みます。
+最後の5つは WD tagger ではなく、扱えるタグも想定されているしきい値も異なります。モデルを選ぶと、タブのしきい値が作者の示す値に変わります（WD tagger は 0.35 と 0.85）。*Settings* タブの *Set the thresholds to those of its author when an interrogator is picked* で無効にできます。プリセットは保存時のしきい値をそのまま読み込みます。
 
 | モデル | タグ | 作者が示すしきい値 | ダウンロード | ライセンス |
 | --- | --- | --- | --- | --- |
@@ -172,7 +163,6 @@ venv\Scripts\python.exe -m pip install onnxruntime-gpu
 | モデル | CPU | GPU | 読み込み中のビデオメモリ |
 | --- | --- | --- | --- |
 | WD EVA02 Large v3 | 0.83 秒 | 0.026 秒 | 約 2.1 GB |
-| WD14 MOAT v2 | 0.33 秒 | 0.02 秒 | 約 1 GB |
 
 信頼度は CPU と GPU でわずかに異なります（この計測では 0.004 未満）。しきい値ちょうど付近のタグは結果が変わることがあります。
 
@@ -229,13 +219,13 @@ Forge Neo で動かすための変更:
 
 - **DeepDanbooru モデル**と、TensorFlow が必要だった機能すべて。*huge batch query* モードと起動オプション `--deepdanbooru-projects-path` も含みます。対応するのは ONNX モデルだけになり、TensorFlow をインストールしなくなりました。
 - **API のキュー機能**（`queue` と `name_in_queue`）。解析は1リクエストに1レスポンスです。
-- WD14 v1 モデル。
+- WD14 v1 と v2 のモデル、ML-Danbooru のモデル、WD v3 のうち小さい2つ（ConvNeXT と ViT）。残したモデルのほうが精度が高いためです。WD 形式のモデルは[ローカルモデル](#ローカルモデル)として引き続き使えます。
 - オリジナル版の `shell_scripts` フォルダとコントリビューションガイド。
 - 設定項目 *Store images in database*。
 
 動作が変わったもの:
 
-- API でのモデル名が HuggingFace のリポジトリ名になりました。例えば `wd14-vit.v2` は `wd-v1-4-vit-tagger-v2` です。
+- API でのモデル名が HuggingFace のリポジトリ名になりました。例えば `wd-swinv2-tagger-v3` です。
 - 既定のモデルは一覧の最後ではなく WD EVA02 Large v3 です。
 - キャラクタータグに専用のしきい値があります。
 - タブ上の設定は解析する時点で読み取ります。オリジナル版は入力欄を離れるたびにサーバーへ送る作りで、画面の表示とずれることがあり、画像生成中は終わるまで待たされました。
@@ -263,7 +253,6 @@ Forge Neo で動かすための変更:
 
 - オリジナルの拡張機能は [toriato](https://github.com/toriato/stable-diffusion-webui-wd14-tagger) によるもので、このフォークの元になったフォークは [picobyte](https://github.com/picobyte/stable-diffusion-webui-wd14-tagger) がメンテナンスしていました。
 - WD tagger モデルは [SmilingWolf](https://huggingface.co/SmilingWolf) によるもので、画像の前処理はそのモデルのデモから取り入れています。
-- ML-Danbooru モデルの ONNX 版は [deepghs](https://huggingface.co/deepghs/ml-danbooru-onnx) が公開しています。
 - PixAI Tagger は [PixAI](https://huggingface.co/pixai-labs/pixai-tagger-v0.9)、Camie Tagger は [Camais03](https://huggingface.co/Camais03/camie-tagger-v2)、CL Tagger は [cella110n](https://huggingface.co/cella110n)、JoyTag は [fancyfeast](https://huggingface.co/fancyfeast/joytag) によるものです。画像の前処理は各作者のコードに合わせています。
 
 オリジナル版は著作権について「パブリックドメイン（`dbimutils.py` などの借用部分を除く）」と記載しています。
