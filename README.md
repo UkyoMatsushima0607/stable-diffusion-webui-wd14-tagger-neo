@@ -1,10 +1,10 @@
-# WD14 Tagger for Stable Diffusion WebUI Forge Neo
+# Tagger for Stable Diffusion WebUI Forge Neo
 
 Interrogate booru style tags from a single image or a whole directory of images, inside [Stable Diffusion WebUI Forge - Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo).
 
 [日本語版 README はこちら](README_ja.md) | [README of the original extension](https://github.com/picobyte/stable-diffusion-webui-wd14-tagger)
 
-This is a fork of [picobyte/stable-diffusion-webui-wd14-tagger](https://github.com/picobyte/stable-diffusion-webui-wd14-tagger), which no longer loads on Forge Neo. It was made to work there and then cleaned up; see [Differences from the original](#differences-from-the-original) for what changed. It is developed and tested on Forge Neo only (neo 2.33.1, Python 3.13). It is not meant for Automatic1111's WebUI or the original Forge: use the original extension there.
+This is a fork of the WD14 Tagger extension, [picobyte/stable-diffusion-webui-wd14-tagger](https://github.com/picobyte/stable-diffusion-webui-wd14-tagger), which no longer loads on Forge Neo. Most of its models are not WD14 models any more, so it is called Tagger here; the repository kept its name. It was made to work there and then cleaned up; see [Differences from the original](#differences-from-the-original) for what changed. It is developed and tested on Forge Neo only (neo 2.33.1, Python 3.13). It is not meant for Automatic1111's WebUI or the original Forge: use the original extension there.
 
 ## Installation
 
@@ -61,7 +61,7 @@ The images are read and resized in several threads while the model works. On an 
 | Camie Tagger v2 | 80 |
 | CL Tagger 1.02 | 33 |
 | CL Tagger v2.01a | 42 |
-| JoyTag | 107 |
+| JoyTag | 92 |
 
 The WD v3 models and the taggers that are not WD taggers can also be given several images at once, see *Images the model is given at once* in the *Settings* tab. That gains little and costs video memory: with WD EVA02 Large v3, 4 images at once were 10% faster than 1 and took 3 GB instead of 2 GB; 8 at once were no faster than 4 and took 4.8 GB.
 
@@ -73,7 +73,7 @@ Every setting is read when you press an *Interrogate* button, so what you see on
 | --- | --- |
 | Interrogator | The model. The list is ordered best first; local models come last. |
 | Weight threshold | A tag needs at least this confidence. At `1` no general tags are returned, which leaves the character tags. |
-| Character tag threshold | The same for tags that name a character, which need more confidence to be right. At `1` no character tags are returned. JoyTag does not tell which tags are characters. |
+| Character tag threshold | The same for tags that name a character, which need more confidence to be right, and for the tags that name a series (copyright), of the models that tell which those are. At `1` none of them are returned. JoyTag does not tell which tags are characters or series. |
 | Min tag fraction in batch and interrogations | With several images or combined interrogations: the part of them in which a tag must pass the threshold. |
 | Combine interrogations | Add the next interrogation to the result instead of replacing it, to combine models or images. |
 | Unload model after running | Free the memory of the model after each interrogation. |
@@ -95,7 +95,9 @@ Under *Settings* -> *Tagger*:
 | Tag file output format. `[name]`, `[extension]`, `[hash:<algorithm>]` and `[output_extension]` are replaced. | `[name].[output_extension]` |
 | Maximum number of tags to be shown in the UI. The tags files have all tags above the thresholds. | 100 |
 | Set the thresholds to those of its author when an interrogator is picked | on |
-| Images the model is given at once, for a directory of images. A local model of the WD14 v2 kind only takes one. More is a little faster and takes more video memory. | 1 |
+| Use the threshold a model has for each of its tags, instead of the two thresholds (CL Tagger v2) | on |
+| Unload the other models when one is used | on |
+| Images the model is given at once, for a directory of images. Some local models only take one. More is a little faster and takes more video memory. | 1 |
 | Categories of tags that are left out (split by comma), for the taggers that have more categories than the WD taggers | `artist, meta, year, quality, model` |
 | Glob recursively with input directory pattern | on |
 | Auto load and save JSON database: keeps the confidences of a batch in a `db.json` in its output directory, so that a later run does not need the model again, and does not even read the images that did not change | off |
@@ -133,9 +135,10 @@ The last five are not WD taggers, and differ in what they know and in the thresh
 | CL Tagger v2.01a | 108139: general, 49652 characters, series, meta, quality and rating | 0.5 | 2.2 GB | its own, see below |
 | JoyTag | 5813, in one category: the few characters and series among them are ordinary tags. No rating. | 0.4 | 0.4 GB | Apache 2.0 |
 
-- Of the categories that the WD taggers do not have, the series (copyright) are given as ordinary tags. Artist, meta, year, quality and model are left out, because they are seldom what you want in a caption; *Categories of tags that are left out* in the *Settings* tab changes that.
+- Of the categories that the WD taggers do not have, the series (copyright) are given with the other tags, but have to pass the character threshold: a series is a name, as a character is, and a wrong one does as much harm. Artist, meta, year, quality and model are left out, because they are seldom what you want in a caption; *Categories of tags that are left out* in the *Settings* tab changes that.
 - Without a rating, *Add the rating as a tag* adds nothing. Without characters, the character threshold and *Character tags first* do nothing.
 - Camie Tagger and the CL Taggers give nearly every tag they know a confidence of 0.05 to 0.1, whatever the image. Of these models only the tags of 0.2 and more are kept, so a threshold below 0.2 gives no more tags than 0.2 does. The API still returns all of them.
+- **CL Tagger v2 has a threshold for each of its tags**, the one that gave the best results when the model was trained (0.53 for most tags, 0.12 to 0.72). Its author uses them by default, and so does the tagger: a tag has to pass its own threshold, and never less than 0.3; the 118 tags that the model is hardly ever right about are not given. The two thresholds of the tab then do nothing, except that `1` still turns the general or the character tags off. On a test image this gave 42 tags where 0.5 gave 47: without `solo` (0.57, which needs 0.63) and `twintails`, with `fingernails` (0.48). *Use the threshold a model has for each of its tags* in the *Settings* tab turns it off. For a local model the tagger looks for a `...tag_metrics.npz` next to the file with the tags. The other models do not come with such thresholds; PixAI Tagger only has the two that are set when you pick it.
 - The models are downloaded when you first use them and are not part of this extension; their licenses are those of their authors.
 - **CL Tagger v2** has a [license of its own](https://huggingface.co/cella110n/cl_tagger_v2/blob/main/LICENSE.md), which for one forbids passing the model on, and is only given to those who agree to it. Log in to HuggingFace, ask for access on the page of the model, and give your computer a token of your account: run `hf auth login`, or set the `HF_TOKEN` environment variable. Without that the tagger tells you so when you pick the model. Its author marks `v2_01a` as provisional: it can be replaced under the same name.
 
@@ -168,7 +171,7 @@ A folder named like one of the API names above, e.g. `wd-swinv2-tagger-v3`, repl
 
 ## Running on the GPU
 
-The tagger runs on the CPU unless a GPU build of onnxruntime is installed, and the installer only installs the CPU build. On the CPU a single image takes a moment; for large batches the GPU is worth it.
+The tagger runs on the CPU unless a GPU build of onnxruntime is installed, and the installer only installs the CPU build: which GPU build works depends on the CUDA of your PyTorch, see below. If you have an NVIDIA card that is not used, the console says so the first time a model is loaded, with the two commands below as they are for your installation. On the CPU a single image takes a moment; for large batches the GPU is worth it.
 
 To switch, close the WebUI and replace the package in the Python environment of the WebUI:
 
@@ -187,11 +190,12 @@ Measured with `onnxruntime-gpu` 1.32.0, PyTorch 2.14 `cu130` and an RTX 4090, pe
 | --- | --- | --- | --- |
 | WD EVA02 Large v3 | 0.83 s | 0.026 s | about 2.1 GB |
 
-The confidences differ slightly between CPU and GPU (less than 0.004 in this test), so a tag right at the threshold can come out differently.
+The confidences differ slightly between CPU and GPU (less than 0.004 in this test), so a tag right at the threshold can come out differently. That is because newer NVIDIA cards calculate with fewer digits (TF32) unless told not to, which is a fifth to two thirds faster. JoyTag is the one model for which it mattered, up to 0.04, so for JoyTag it is turned off: it is a fifth slower than it could be (8.2 instead of 6.7 ms an image) and gives the same on GPU and CPU (0.0001).
 
 Things to know:
 
-- A loaded model keeps its video memory until you press *Unload all interrogate models*, and the WebUI does not count it when it loads a checkpoint. Tick *Unload model after running* if you are short of video memory.
+- A loaded model keeps its video memory, 1.5 to 3.5 GB, until you press *Unload all interrogate models*, and the WebUI does not count it when it loads a checkpoint. Tick *Unload model after running* if you are short of video memory.
+- When you interrogate with another model, the models that were loaded are unloaded first, so there is only one at a time. To compare models on many images without loading them again and again, turn off *Unload the other models when one is used* in the *Settings* tab: four of them took 6.4 GB in a test. The API never unloads a model by itself.
 - Have only one of `onnxruntime` and `onnxruntime-gpu` installed. Other packages (insightface, for one) depend on `onnxruntime`, so `pip` may report that as missing, or install it next to `onnxruntime-gpu` when you install such a package later. In that case uninstall both and install `onnxruntime-gpu` again.
 
 `--additional-device-ids gpu:1` selects another GPU, and `--additional-device-ids cpu:0` keeps the tagger on the CPU.
@@ -250,11 +254,13 @@ Changed in behavior:
 
 - The names of the models in the API are the names of their HuggingFace repositories. `wd-swinv2-tagger-v3` for example.
 - The default model is WD EVA02 Large v3, not the last one in the list.
-- Character tags have their own threshold.
+- Character tags have their own threshold, which is also that of the series tags.
 - The settings of the tab are read at the moment you interrogate. In the original each field was sent to the server when you left it, which could get out of step with the screen and had to wait for a running image generation.
 - *Multi string search* searches for the plain strings you type, not for regular expressions.
 - *Maximum number of tags to be shown in the UI* is only that. In the original a tags file had no more tags than that either, 100 by default.
 - Picking a model sets the thresholds to those of its author.
+- Using a model unloads the other ones.
+- The name: Tagger, in the README and the console.
 - The JSON database (`db.json`) is off by default, and has a format of its own: per image the size, time and checksum of the file, and per checksum the confidences of each model. A `db.json` of the original is not read, and is replaced.
 - Tags with a confidence below 0.005 (0.2 for Camie Tagger and the CL Taggers) are dropped right away. They were never shown, but could be kept with *Keep tag*.
 - *Combine interrogations* combines every interrogation since it was ticked. In the original only results that came from the cache were combined.
@@ -265,6 +271,8 @@ Added:
 - The WD v3 models, PixAI Tagger v0.9, Camie Tagger v2, CL Tagger 1.02 and v2.01a, and JoyTag.
 - The *Tags* box with a copy button.
 - `character_threshold` in the API.
+- The thresholds that CL Tagger v2 has for each of its tags.
+- A hint in the console when there is an NVIDIA card that onnxruntime cannot use.
 - A directory of images is read in several threads, which makes it two to four times as fast.
 - Progress and an *Interrupt* button for a directory of images.
 - *When the tags file exists*: overwrite, skip the image or append.

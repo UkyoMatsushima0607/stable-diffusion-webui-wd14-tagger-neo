@@ -34,6 +34,8 @@ supported_extensions = {
 # not apply. Those are dropped right away: they are never shown, and are not
 # worth their place in memory and in db.json.
 CONFIDENCE_FLOOR = 0.005
+# no threshold that a model has for one of its tags is below this
+OWN_LOWEST = 0.3
 
 DB_VERSION = 2
 
@@ -208,6 +210,12 @@ class QData:
         self.search_tags = {}
         self.replace_tags = []
         self.character_tags: Set[str] = set()
+        # the tags that the threshold for character tags is for: these, and
+        # the names of series of the models that know them
+        self.strict_tags: Set[str] = set()
+        # name of a model -> a threshold for each of its tags, for the
+        # models that come with them. Used instead of the two thresholds.
+        self.own_thresholds: Dict[str, Dict[str, float]] = {}
         # the character tags as they are shown, after correct_tag()
         self.character_shown: Set[str] = set()
         # character tags before the other tags, in the tags box and files
@@ -485,9 +493,9 @@ class QData:
 
         return tag
 
-    def apply_filters(self, entry: Entry) -> None:
-        """ add the tags of one interrogation that pass the filters to the
-        result """
+    def apply_filters(self, entry: Entry, model: str = '') -> None:
+        """ add the tags of one interrogation, by this model, that pass the
+        filters to the result """
         tags = sorted(entry.tags.items(), key=lambda x: x[1], reverse=True)
         ratings = sorted(entry.ratings.items(), key=lambda x: x[1],
                          reverse=True)
@@ -499,6 +507,9 @@ class QData:
         # below this a tag only counts if it is to be kept anyway, or to
         # show some of the tags that did not make it
         lowest = min(self.threshold, self.char_threshold)
+        own = self.own_thresholds.get(model)
+        if own:
+            lowest = OWN_LOWEST
         count = 0
         for tag, val in tags:
             if val < CONFIDENCE_FLOOR:
@@ -507,11 +518,13 @@ class QData:
                 break
 
             is_character = tag in self.character_tags
-            threshold = self.char_threshold if is_character \
+            threshold = self.char_threshold if tag in self.strict_tags \
                 else self.threshold
             # at 1 none pass, not even a tag the model is sure of
             if threshold >= 1.0:
                 threshold = 2.0
+            elif own:
+                threshold = own.get(tag, threshold)
             tag = self.correct_tag(tag)
             if is_character:
                 self.character_shown.add(tag)
@@ -605,8 +618,8 @@ class QData:
         if count == 0:
             return None, None, None, 'no results for query'
 
-        for entry in self.entries.values():
-            self.apply_filters(entry)
+        for (_, model, _), entry in self.entries.items():
+            self.apply_filters(entry, model)
         self.find_dups()
 
         ratings, tags, discarded_tags = {}, {}, {}

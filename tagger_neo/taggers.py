@@ -21,7 +21,7 @@ from huggingface_hub.utils import GatedRepoError
 from modules import shared  # pylint: disable=import-error
 from tagger_neo import settings  # pylint: disable=import-error
 from tagger_neo.interrogator import (  # pylint: disable=import-error
-    Interrogator, create_session)
+    Interrogator, WaifuDiffusionInterrogator, create_session)
 from tagger_neo.uiset import Confidences  # pylint: disable=import-error
 from . import dbimutils  # pylint: disable=import-error # noqa
 
@@ -33,6 +33,7 @@ WHITE = (255, 255, 255)
 # characters have a threshold of their own, all others are general tags
 RATING = 'rating'
 CHARACTER = 'character'
+COPYRIGHT = 'copyright'
 GENERAL = 'general'
 
 # categories of the csv of PixAI, the same numbers as in that of the WD taggers
@@ -46,6 +47,13 @@ DEFAULT_SKIP = settings.DEFAULT_SKIP_CATEGORIES
 # of tags between 0.05 and 0.1 for any image, and under a thousand 0.2 or
 # more. Their authors give thresholds of about 0.5.
 NOISY_FLOOR = 0.2
+
+# for the thresholds a model has for each of its tags
+METRICS_SUFFIX = 'tag_metrics.npz'
+OWN_MINIMUM = 0.3
+OWN_MINIMUM_SCORE = 0.05
+# a threshold no confidence reaches
+NEVER = 2.0
 
 
 class Spec(NamedTuple):
@@ -122,11 +130,16 @@ class OnnxTagger(Interrogator):
                  tags_path: str, spec: Spec,
                  thresholds: Optional[Tuple[float, Optional[float]]] = None,
                  more_files: Tuple[str, ...] = (),
-                 floor: Optional[float] = None) -> None:
+                 floor: Optional[float] = None, exact=False,
+                 metrics_path: Optional[str] = None) -> None:
         super().__init__(name)
         self.thresholds = thresholds
         if floor is not None:
             self.floor = floor
+        self.exact = exact
+        # a file with a threshold for each tag, see own_thresholds()
+        self.metrics_path = metrics_path
+        self.own: Optional[Dict[str, float]] = None
         # files the model file needs next to it
         self.more_files = more_files
         self.repo_id = repo_id
@@ -147,6 +160,7 @@ class OnnxTagger(Interrogator):
         if self.local != (model_file, tags_file):
             self.unload()
             self.tags = None
+            self.own = None
             self.local = (model_file, tags_file)
 
     def download(self, filename: str) -> str:
@@ -182,6 +196,8 @@ class OnnxTagger(Interrogator):
                     (index, name))
         self.characters = {
             name for _, name in self.by_category.get(CHARACTER, [])}
+        self.series = {
+            name for _, name in self.by_category.get(COPYRIGHT, [])}
         self.selected = {}
 
     @staticmethod
@@ -206,6 +222,52 @@ class OnnxTagger(Interrogator):
     def character_tags(self) -> Set[str]:
         return self.characters
 
+    def strict_tags(self) -> Set[str]:
+        # The name of a series is as much one thing or another as the name
+        # of a character is; the author of the CL Taggers has one threshold
+        # for the two.
+        return self.characters | self.series
+
+    def own_thresholds_file(self) -> bool:
+        return self.metrics_path is not None
+
+    def metrics_file(self) -> Optional[str]:
+        if self.metrics_path is None:
+            return None
+        if not self.local:
+            return self.download(self.metrics_path)
+        # of a model in a folder of the user: next to its tags, if at all
+        folder = os.path.dirname(self.local[1])
+        for name in sorted(os.listdir(folder)):
+            if name.endswith(METRICS_SUFFIX):
+                return os.path.join(folder, name)
+        return None
+
+    def own_thresholds(self) -> Optional[Dict[str, float]]:
+        """ CL Tagger v2 comes with the threshold that was best for each
+        tag when it was tested, and how good the tag was with it. As its
+        author does: no threshold below 0.3, and no tags that were right
+        too seldom to mean anything. """
+        if self.own is None:
+            path = self.metrics_file()
+            if path is None:
+                return None
+            if self.tags is None:
+                self.load_tags()
+            # only these two: other parts of the file are not plain numbers
+            with np.load(path, allow_pickle=False) as metrics:
+                best = metrics['best_thr'].astype(np.float64)
+                score = metrics['best_f1'].astype(np.float64)
+            if len(best) != len(self.tags) or len(score) != len(self.tags):
+                print(f'{path} is not for the tags of {self.name}')
+                return None
+            best = np.maximum(best, OWN_MINIMUM)
+            # NaN compares as False: such a tag is kept, as its author does
+            best[score < OWN_MINIMUM_SCORE] = NEVER
+            self.own = {tag[0]: threshold for tag, threshold
+                        in zip(self.tags, best.tolist()) if tag is not None}
+        return self.own
+
     def load(self) -> None:
         if self.tags is None:
             self.load_tags()
@@ -220,7 +282,7 @@ class OnnxTagger(Interrogator):
             for filename in self.more_files:
                 self.download(filename)
             model_file = self.download(self.model_path)
-        self.model, device = create_session(model_file)
+        self.model, device = create_session(model_file, self.exact)
         print(f'Loaded {self.name} model from {source} ({device})')
 
     def batch_size(self) -> int:
@@ -337,6 +399,7 @@ def taggers() -> Dict[str, OnnxTagger]:
             thresholds=(0.5, 0.5),
             floor=NOISY_FLOOR,
             more_files=('v2_01a/model.onnx.data',),
+            metrics_path='v2_01a/model_tag_metrics.npz',
         ),
         'joytag': OnnxTagger(
             'JoyTag',
@@ -346,6 +409,9 @@ def taggers() -> Dict[str, OnnxTagger]:
             spec=Spec(448, 'pad', resampling.BICUBIC, CLIP_MEAN, CLIP_STD),
             # it has no category for the characters
             thresholds=(0.4, None),
+            # on a video card that calculates with fewer digits its
+            # confidences are up to 0.04 off, 0.0002 with this
+            exact=True,
         ),
     }
 
@@ -399,4 +465,62 @@ def local_tagger(name: str, kind: str) -> OnnxTagger:
     family = taggers()[kind]
     return OnnxTagger(name, repo_id='', model_path='', tags_path='',
                       spec=family.spec, thresholds=family.thresholds,
-                      floor=family.floor)
+                      floor=family.floor, exact=family.exact,
+                      metrics_path=family.metrics_path)
+
+
+def scan_local(onnx_path, interrogators: Dict[str, Interrogator]) -> None:
+    """ Adds the models in the folders of onnx_path to the interrogators: a
+    folder with one .onnx file and the file with its tags is a model. """
+    for path in sorted(os.scandir(onnx_path), key=lambda x: x.name):
+        if not path.is_dir():
+            print(f"Warning: {path.path} is not a directory, skipped")
+            continue
+
+        names = [x.name for x in os.scandir(path) if x.is_file()]
+        onnx_files = [name for name in names if name.endswith('.onnx')]
+        if len(onnx_files) != 1:
+            print(f"Warning: {path.path} requires exactly one .onnx model, "
+                  "skipped")
+            continue
+
+        model_file = os.path.join(path.path, onnx_files[0])
+        # a folder named like a built-in model replaces its download
+        local = interrogators.get(path.name)
+
+        if isinstance(local, OnnxTagger) and local.repo_id:
+            found = find_local(path.path, names, path.name)
+            if found is None:
+                print(f"Warning: {path.path} has no file with the tags of "
+                      f"{local.name}, skipped")
+            else:
+                local.use_local(model_file, found[1])
+            continue
+
+        found = find_local(path.path, names)
+        if found is not None:
+            # one of the taggers that are not WD taggers
+            kind, tags_file = found
+            if not isinstance(local, OnnxTagger) or                     local.spec != interrogators[kind].spec:
+                local = local_tagger(path.name, kind)
+                interrogators[path.name] = local
+            local.use_local(model_file, tags_file)
+            continue
+
+        tables = [name for name in names if name.endswith('.csv')]
+        if len(tables) == 0:
+            print(f"Warning: {path.path} has no file with the tags of the "
+                  "model, skipped")
+            continue
+
+        # selected_tags.csv first, then anything that looks like it
+        tables.sort(key=lambda k: (k != 'selected_tags.csv',
+                                   'tag' not in k.lower(), k))
+
+        if not isinstance(local, WaifuDiffusionInterrogator):
+            local = WaifuDiffusionInterrogator(path.name)
+            interrogators[path.name] = local
+
+        local.is_hf = False
+        local.local_model = model_file
+        local.local_tags = os.path.join(path.path, tables[0])

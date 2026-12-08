@@ -1,10 +1,10 @@
-# WD14 Tagger for Stable Diffusion WebUI Forge Neo
+# Tagger for Stable Diffusion WebUI Forge Neo
 
 [Stable Diffusion WebUI Forge - Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo) 上で、1枚の画像またはフォルダ内の画像全体から booru 形式のタグを抽出する拡張機能です。
 
 [English README](README.md) | [オリジナル版の README](https://github.com/picobyte/stable-diffusion-webui-wd14-tagger)
 
-[picobyte/stable-diffusion-webui-wd14-tagger](https://github.com/picobyte/stable-diffusion-webui-wd14-tagger) のフォークです。オリジナル版は Forge Neo では読み込めなくなったため、Neo で動くようにした上で整理しました。変更点は[オリジナル版との違い](#オリジナル版との違い)にまとめています。開発と動作確認は Forge Neo のみ（neo 2.33.1、Python 3.13）で行っています。Automatic1111 版 WebUI や元の Forge 向けではないので、そちらではオリジナル版を使ってください。
+WD14 Tagger 拡張機能 [picobyte/stable-diffusion-webui-wd14-tagger](https://github.com/picobyte/stable-diffusion-webui-wd14-tagger) のフォークです。オリジナル版は Forge Neo では読み込めなくなったため、Neo で動くようにした上で整理しました。扱うモデルの大半が WD14 ではなくなったので、ここでは Tagger と呼びます（リポジトリ名は元のままです）。変更点は[オリジナル版との違い](#オリジナル版との違い)にまとめています。開発と動作確認は Forge Neo のみ（neo 2.33.1、Python 3.13）で行っています。Automatic1111 版 WebUI や元の Forge 向けではないので、そちらではオリジナル版を使ってください。
 
 ## インストール
 
@@ -61,7 +61,7 @@
 | Camie Tagger v2 | 80 |
 | CL Tagger 1.02 | 33 |
 | CL Tagger v2.01a | 42 |
-| JoyTag | 107 |
+| JoyTag | 92 |
 
 WD v3 モデルと WD 系以外の tagger には複数枚をまとめて渡すこともできます（*Settings* タブの *Images the model is given at once*）。ただし効果は小さく、ビデオメモリを多く使います。WD EVA02 Large v3 では、4枚ずつにすると1枚ずつより10%速くなり、使用量は 2 GB から 3 GB に増えました。8枚ずつは4枚ずつより速くならず、4.8 GB を使いました。
 
@@ -73,7 +73,7 @@ WD v3 モデルと WD 系以外の tagger には複数枚をまとめて渡す�
 | --- | --- |
 | Interrogator | 使うモデル。一覧は精度の高い順で、ローカルモデルは末尾に並びます。 |
 | Weight threshold | タグを採用する信頼度の下限。`1` にすると一般タグを一切出さず、キャラクタータグだけが残ります。 |
-| Character tag threshold | キャラクター名のタグ用の下限。キャラクター名は高い信頼度がないと誤りやすいため、別に設定します。`1` にするとキャラクタータグを一切出しません。JoyTag は、どのタグがキャラクターかを区別しません。 |
+| Character tag threshold | キャラクター名のタグ用の下限。キャラクター名は高い信頼度がないと誤りやすいため、別に設定します。作品名（copyright）のタグを区別できるモデルでは、作品名にもこの値を使います。`1` にするとこれらのタグを一切出しません。JoyTag は、どのタグがキャラクターや作品名かを区別しません。 |
 | Min tag fraction in batch and interrogations | 複数の画像、または解析を合算したときに、タグがしきい値を超えている必要がある割合。 |
 | Combine interrogations | 次の解析結果を置き換えずに合算します。複数のモデルや画像を組み合わせるときに使います。 |
 | Unload model after running | 解析のたびにモデルのメモリを解放します。 |
@@ -95,7 +95,9 @@ WD v3 モデルと WD 系以外の tagger には複数枚をまとめて渡す�
 | Tag file output format: タグファイルの名前。`[name]`、`[extension]`、`[hash:<アルゴリズム>]`、`[output_extension]` が置き換えられます。 | `[name].[output_extension]` |
 | Maximum number of tags to be shown in the UI: 画面に表示するタグの最大数。タグファイルには、しきい値を超えたタグがすべて書かれます。 | 100 |
 | Set the thresholds to those of its author when an interrogator is picked: モデルを選んだときに、しきい値を作者の示す値にする | オン |
-| Images the model is given at once: フォルダの一括解析でモデルに一度に渡す枚数。WD14 v2 形式のローカルモデルは1枚ずつしか受け取れません。増やすと少し速くなり、ビデオメモリを多く使います。 | 1 |
+| Use the threshold a model has for each of its tags, instead of the two thresholds (CL Tagger v2): モデルがタグごとに持っているしきい値を、2つのしきい値の代わりに使う | オン |
+| Unload the other models when one is used: あるモデルを使うときに、他のモデルを解放する | オン |
+| Images the model is given at once: フォルダの一括解析でモデルに一度に渡す枚数。ローカルモデルには1枚ずつしか受け取れないものもあります。増やすと少し速くなり、ビデオメモリを多く使います。 | 1 |
 | Categories of tags that are left out: 除外するタグのカテゴリ（カンマ区切り）。WD tagger よりカテゴリの多い tagger 向けです。 | `artist, meta, year, quality, model` |
 | Glob recursively with input directory pattern: 入力パターンを再帰的に展開する | オン |
 | Auto load and save JSON database: 一括解析の信頼度を出力先の `db.json` に保存し、次回はモデルを動かさずに済ませる。変更のない画像はファイルを読むこともしません | オフ |
@@ -133,9 +135,10 @@ WD v3 モデルと WD 系以外の tagger には複数枚をまとめて渡す�
 | CL Tagger v2.01a | 108139個: 一般、キャラクター49652個、作品、メタ、品質、レーティング | 0.5 | 2.2 GB | 独自（下記参照） |
 | JoyTag | 5813個、カテゴリの区別なし（少数含まれるキャラクター名や作品名も通常のタグ扱い）。レーティングなし。 | 0.4 | 0.4 GB | Apache 2.0 |
 
-- WD tagger にないカテゴリのうち、作品名（copyright）は通常のタグとして出力します。作者、メタ、年、品質、モデルは、キャプションには不要なことが多いので除外します。*Settings* タブの *Categories of tags that are left out* で変更できます。
+- WD tagger にないカテゴリのうち、作品名（copyright）は他のタグと一緒に出力しますが、キャラクター用のしきい値を超える必要があります。作品名もキャラクター名と同じく固有名で、誤ったときの害が同じくらい大きいためです。作者、メタ、年、品質、モデルは、キャプションには不要なことが多いので除外します。*Settings* タブの *Categories of tags that are left out* で変更できます。
 - レーティングのないモデルでは *Add the rating as a tag* を有効にしても何も追加されません。キャラクターのないモデルでは、キャラクター用のしきい値と *Character tags first* は効きません。
 - Camie Tagger と CL Tagger は、どんな画像でも、扱えるタグのほぼすべてに 0.05〜0.1 程度の信頼度を返します。これらのモデルでは 0.2 以上のタグだけを残すので、しきい値を 0.2 より下げても 0.2 のときよりタグは増えません。API は従来どおり全タグを返します。
+- **CL Tagger v2 はタグごとにしきい値を持っています**。学習時に最も成績の良かった値で、多くのタグで 0.53 前後、全体では 0.12〜0.72 です。作者のデモはこれを既定で使っており、この拡張機能も同じです。タグは自分のしきい値（ただし 0.3 を下限とする）を超えたときに採用し、モデルがほとんど当てられない 118 個のタグは出しません。このときタブの2つのしきい値は効きませんが、`1` にすれば一般タグまたはキャラクタータグを出さなくなる点は同じです。検証用の画像では、0.5 で 47 個だったタグが 42 個になりました。`solo`（信頼度 0.57、必要な値は 0.63）や `twintails` が消え、`fingernails`（0.48）が加わっています。*Settings* タブの *Use the threshold a model has for each of its tags* で無効にできます。ローカルモデルでは、タグのファイルと同じフォルダにある `...tag_metrics.npz` を使います。他のモデルにはタグごとのしきい値は付いていません。PixAI Tagger にあるのは、選んだときに設定される2つの値だけです。
 - モデルは初めて使うときにダウンロードされ、この拡張機能には含まれません。ライセンスは各作者のものが適用されます。
 - **CL Tagger v2** は[独自のライセンス](https://huggingface.co/cella110n/cl_tagger_v2/blob/main/LICENSE.md)（モデルの再配布の禁止など）で公開されており、同意した人だけが取得できます。HuggingFace にログインしてモデルのページでアクセスを申請し、アカウントのトークンをこのパソコンに設定してください（`hf auth login` を実行するか、環境変数 `HF_TOKEN` を設定）。済んでいない場合は、モデルを使おうとしたときにその旨が表示されます。作者は `v2_01a` を暫定版としており、同じ名前のまま内容が差し替えられることがあります。
 
@@ -168,7 +171,7 @@ models/
 
 ## GPU で動かす
 
-GPU 版の onnxruntime が入っていない限り CPU で動きます。インストーラーが入れるのは CPU 版だけです。CPU でも1枚なら少し待つ程度ですが、大量の画像を一括解析するなら GPU が有利です。
+GPU 版の onnxruntime が入っていない限り CPU で動きます。インストーラーが入れるのは CPU 版だけです。どの GPU 版が動くかは PyTorch の CUDA によって決まるためです（後述）。NVIDIA の GPU があるのに使われていない場合は、最初にモデルを読み込むときに、下の2つのコマンドをその環境のパスに合わせてコンソールに表示します。CPU でも1枚なら少し待つ程度ですが、大量の画像を一括解析するなら GPU が有利です。
 
 切り替えるには、WebUI を終了してから、WebUI の Python 環境でパッケージを入れ替えます。
 
@@ -187,11 +190,12 @@ venv\Scripts\python.exe -m pip install onnxruntime-gpu
 | --- | --- | --- | --- |
 | WD EVA02 Large v3 | 0.83 秒 | 0.026 秒 | 約 2.1 GB |
 
-信頼度は CPU と GPU でわずかに異なります（この計測では 0.004 未満）。しきい値ちょうど付近のタグは結果が変わることがあります。
+信頼度は CPU と GPU でわずかに異なります（この計測では 0.004 未満）。しきい値ちょうど付近のタグは結果が変わることがあります。新しい NVIDIA の GPU は、指定しない限り桁数を減らした計算（TF32）を行うためで、その分 2〜7 割ほど速くなります。影響が大きかったのは JoyTag だけ（最大 0.04）なので、JoyTag では TF32 を切っています。速度は 2 割ほど落ちますが（1枚 6.7 ms が 8.2 ms）、GPU と CPU の結果が一致します（差 0.0001）。
 
 注意点:
 
-- 読み込んだモデルは *Unload all interrogate models* を押すまでビデオメモリを保持し、WebUI がチェックポイントを読み込むときの計算には入りません。ビデオメモリに余裕がない場合は *Unload model after running* にチェックを入れてください。
+- 読み込んだモデルは *Unload all interrogate models* を押すまでビデオメモリ（1.5〜3.5 GB）を保持し、WebUI がチェックポイントを読み込むときの計算には入りません。ビデオメモリに余裕がない場合は *Unload model after running* にチェックを入れてください。
+- 別のモデルで解析すると、それまで読み込まれていたモデルを先に解放するので、読み込まれているモデルは常に1つです。多数の画像でモデルを比較するときなど、読み込み直しを避けたい場合は、*Settings* タブの *Unload the other models when one is used* をオフにしてください（検証では4モデルで 6.4 GB を使いました）。API は自動では解放しません。
 - `onnxruntime` と `onnxruntime-gpu` はどちらか一方だけを入れてください。他のパッケージ（insightface など）が `onnxruntime` に依存しているため、`pip` がそれを不足として報告したり、後でそうしたパッケージを入れたときに `onnxruntime-gpu` と並べて入れてしまうことがあります。その場合は両方を削除してから `onnxruntime-gpu` を入れ直してください。
 
 `--additional-device-ids gpu:1` で別の GPU を選べます。`--additional-device-ids cpu:0` を付けると常に CPU で動かします。
@@ -250,11 +254,13 @@ Forge Neo で動かすための変更:
 
 - API でのモデル名が HuggingFace のリポジトリ名になりました。例えば `wd-swinv2-tagger-v3` です。
 - 既定のモデルは一覧の最後ではなく WD EVA02 Large v3 です。
-- キャラクタータグに専用のしきい値があります。
+- キャラクタータグに専用のしきい値があり、作品名のタグにも使います。
 - タブ上の設定は解析する時点で読み取ります。オリジナル版は入力欄を離れるたびにサーバーへ送る作りで、画面の表示とずれることがあり、画像生成中は終わるまで待たされました。
 - *Multi string search* は正規表現ではなく、入力した文字列そのものを探します。
 - *Maximum number of tags to be shown in the UI* は画面表示だけの上限になりました。オリジナル版ではタグファイルのタグもこの数（既定 100）までに切られていました。
 - モデルを選ぶと、しきい値が作者の示す値に変わります。
+- あるモデルを使うと、他のモデルを解放します。
+- 名称を Tagger にしました（README とコンソールの表示）。
 - JSON データベース（`db.json`）は既定でオフです。形式も独自のものになりました。画像ごとにファイルのサイズ・更新日時・チェックサムを、チェックサムごとに各モデルの信頼度を記録します。オリジナル版の `db.json` は読み込まず、置き換えます。
 - 信頼度 0.005 未満（Camie Tagger と CL Tagger では 0.2 未満）のタグは最初に捨てます。もともと表示されないタグですが、以前は *Keep tag* で採用できました。
 - *Combine interrogations* は、チェックを入れてからの解析をすべて合算します。オリジナル版で合算されるのは、キャッシュから読んだ結果だけでした。
@@ -265,6 +271,8 @@ Forge Neo で動かすための変更:
 - WD v3 モデル、PixAI Tagger v0.9、Camie Tagger v2、CL Tagger 1.02 と v2.01a、JoyTag。
 - コピーボタン付きの *Tags* 欄。
 - API の `character_threshold`。
+- CL Tagger v2 がタグごとに持っているしきい値。
+- NVIDIA の GPU があるのに onnxruntime が使えないときの、コンソールの案内。
 - フォルダの一括解析で画像を複数スレッドで読み込み、2〜4倍速くなりました。
 - フォルダの一括解析の進捗表示と *Interrupt* ボタン。
 - *When the tags file exists*: 既存のタグファイルを上書きする、画像をスキップする、追記する、から選べます。

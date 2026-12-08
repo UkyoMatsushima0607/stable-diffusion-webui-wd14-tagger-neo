@@ -15,6 +15,15 @@ Breaking changes:
   tags above the thresholds, not the first 100.
 - Picking an interrogator sets the thresholds to those its author gives,
   unless the setting for it is turned off.
+- CL Tagger v2 uses the threshold it has for each of its tags, as its
+  author does, instead of the two thresholds. There is a setting to
+  turn that off.
+- Series (copyright) tags have to pass the character threshold, also
+  in the api.
+- Using a model in the tab unloads the other models, unless the
+  setting for it is turned off.
+- JoyTag gives the same on GPU and CPU, and is a fifth slower on the
+  GPU: its confidences were up to 0.04 off.
 - The setting to store images in the database was removed.
 - The WD14 v2 models, the ML-Danbooru models and the two smallest WD v3
   models (ConvNeXT and ViT) were removed from the list.
@@ -54,6 +63,10 @@ Other changes:
   files. A weight threshold of 1 leaves only the character tags.
 - Identical images in a directory each get their tags file again when the
   results come from an earlier run.
+- A hint in the console, with the commands, when there is an NVIDIA
+  card that onnxruntime cannot use.
+- Tests of how the folders with local models are read.
+- Named Tagger instead of WD14 Tagger, in the README and the console.
 
 Everything below is the changelog of the original extension.
 

@@ -46,7 +46,7 @@ if _device_ids is not None:
         gpu_id = int(m.group(2))
 
 
-def get_onnxrt_providers(ort) -> List:
+def get_onnxrt_providers(ort, exact=False) -> List:
     """ https://onnxruntime.ai/docs/execution-providers/
     only request providers this onnxruntime build actually has, the plain
     (cpu) onnxruntime package would otherwise warn about CUDA on every load """
@@ -60,6 +60,11 @@ def get_onnxrt_providers(ort) -> List:
         options = {'arena_extend_strategy': 'kSameAsRequested'}
         if gpu_id != 0:
             options['device_id'] = gpu_id
+        if exact:
+            # Newer video cards calculate with fewer digits (TF32) unless
+            # told not to. That is a quarter faster or more, and changes the
+            # confidences of most models by 0.002 at most.
+            options['use_tf32'] = 0
         providers.append(('CUDAExecutionProvider', options))
     providers.append('CPUExecutionProvider')
     return providers
@@ -69,10 +74,43 @@ def uses_gpu(providers: List) -> bool:
     return providers[0] != 'CPUExecutionProvider'
 
 
-def create_session(model_path: str):
-    """ load an onnx model, returns the session and the device it runs on """
+GPU_HINT = (
+    'Tagger: this onnxruntime has no CUDA, so the models run on the CPU, '
+    'which is many times slower. To use the video card, with the WebUI '
+    'closed:\n'
+    '  "{python}" -m pip uninstall -y onnxruntime\n'
+    '  "{python}" -m pip install onnxruntime-gpu\n'
+    'More in the README of the tagger.')
+gpu_hint_given = False
+
+
+def has_idle_gpu(ort) -> bool:
+    """ there is a video card with CUDA that this onnxruntime cannot use,
+    and the user did not ask for the CPU """
+    if use_cpu or 'CUDAExecutionProvider' in ort.get_available_providers():
+        return False
+    # the WebUI has imported torch: no import here, the tests have none
+    torch = sys.modules.get('torch')
+    try:
+        return torch is not None and bool(torch.cuda.is_available())
+    except Exception:  # pylint: disable=broad-except
+        return False
+
+
+def hint_at_gpu(ort) -> None:
+    """ once in a run of the WebUI """
+    global gpu_hint_given  # pylint: disable=global-statement
+    if not gpu_hint_given and has_idle_gpu(ort):
+        gpu_hint_given = True
+        print(GPU_HINT.format(python=sys.executable))
+
+
+def create_session(model_path: str, exact=False):
+    """ load an onnx model, returns the session and the device it runs on.
+    Exact: the video card calculates as the processor does. """
     import onnxruntime as ort
-    providers = get_onnxrt_providers(ort)
+    providers = get_onnxrt_providers(ort, exact)
+    hint_at_gpu(ort)
 
     if uses_gpu(providers) and \
             hasattr(ort, 'preload_dlls') and 'torch' not in sys.modules:
@@ -82,20 +120,28 @@ def create_session(model_path: str):
         try:
             ort.preload_dlls()
         except Exception as err:  # pylint: disable=broad-except
-            print(f'WD14 tagger: could not preload the CUDA dlls: {err}')
+            print(f'Tagger: could not preload the CUDA dlls: {err}')
 
     # Errors only. The warnings are about how the graph of a model was
     # divided between the video card and the processor, which a user can
     # do nothing about; a CUDA that does not load is an error.
     options = ort.SessionOptions()
     options.log_severity_level = 3
-    session = ort.InferenceSession(model_path, sess_options=options,
-                                   providers=providers)
+    try:
+        session = ort.InferenceSession(model_path, sess_options=options,
+                                       providers=providers)
+    except Exception:  # pylint: disable=broad-except
+        if not exact:
+            raise
+        # an onnxruntime from before it knew of TF32, which did not use it
+        session = ort.InferenceSession(
+            model_path, sess_options=options,
+            providers=get_onnxrt_providers(ort))
     device = session.get_providers()[0].replace('ExecutionProvider', '')
 
     if uses_gpu(providers) and device == 'CPU':
         # onnxruntime falls back by itself, with the reason in the log above
-        print('WD14 tagger: the CUDA provider of onnxruntime could not be '
+        print('Tagger: the CUDA provider of onnxruntime could not be '
               'used, running on the CPU instead. onnxruntime-gpu needs the '
               'CUDA and cuDNN versions it was built for.')
 
@@ -114,6 +160,10 @@ class Interrogator:
     # and not in db.json. Some models give every tag they know 0.05 or
     # more, and have a higher one.
     floor = CONFIDENCE_FLOOR
+
+    # The video card calculates as the processor does, for a model that
+    # gives other confidences if it does not.
+    exact = False
 
     def __init__(self, name: str) -> None:
         self.name = name
@@ -169,7 +219,7 @@ class Interrogator:
                 return self.predict(
                     stack(arrays + fill), floor)[:len(arrays)]
             except Exception as err:  # pylint: disable=broad-except
-                print(f'WD14 tagger: {self.name} failed on {len(arrays)} '
+                print(f'Tagger: {self.name} failed on {len(arrays)} '
                       f'images at once, continuing one by one: {err}')
                 self.single_only = True
         return [self.predict(stack([x]), floor)[0] for x in arrays]
@@ -189,6 +239,18 @@ class Interrogator:
     def character_tags(self) -> Set[str]:
         """ the tags that name a character, if the model knows """
         return set()
+
+    def strict_tags(self) -> Set[str]:
+        """ the tags that the threshold for character tags is for """
+        return self.character_tags()
+
+    def own_thresholds(self) -> Optional[Dict[str, float]]:
+        """ a threshold for each tag, if the model comes with them """
+        return None
+
+    def own_thresholds_file(self) -> bool:
+        """ whether it could have them, without looking for the file """
+        return False
 
     def unload(self) -> bool:
         unloaded = False
@@ -220,7 +282,16 @@ class Interrogator:
         come from db.json without the model being loaded """
         if self.tags is None:
             self.load_tags()
-        session.query.character_tags.update(self.character_tags())
+        query = session.query
+        query.character_tags.update(self.character_tags())
+        query.strict_tags.update(self.strict_tags())
+        own = None
+        if getattr(shared.opts, 'tagger_own_thresholds', True):
+            own = self.own_thresholds()
+        if own is None:
+            query.own_thresholds.pop(self.name, None)
+        else:
+            query.own_thresholds[self.name] = own
 
     def interrogate_image(self, image: Image, session: Session) -> None:
         """ a single image from the ui """

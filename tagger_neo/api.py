@@ -85,7 +85,7 @@ class Api:
         # fastapi runs this in a worker thread; wait for our turn on the gpu
         with self.queue_lock:
             ratings, tags = interrogator.interrogate(image)
-            characters = interrogator.character_tags()
+            characters = interrogator.strict_tags()
 
         character_threshold = req.character_threshold
         if character_threshold is None:

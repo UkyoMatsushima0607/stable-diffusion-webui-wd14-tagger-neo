@@ -24,11 +24,15 @@ CHARACTERS = {'hatsune_miku', 'jeanne_d\'arc_(fate)'}
 
 
 def run(tags=None, threshold=0.35, char_threshold=0.85, frac=0.05,
-        char_first=False, add_rating=False, query=None, **tag_inputs):
+        char_first=False, add_rating=False, query=None, strict=None,
+        own=None, **tag_inputs):
     """ one image through the filters; returns (query, ratings, tags,
     excluded tags, info) """
     query = query or QData()
     query.character_tags.update(CHARACTERS)
+    query.strict_tags.update(strict or CHARACTERS)
+    if own is not None:
+        query.own_thresholds['model'] = own
     query.update_settings(threshold, char_threshold, frac, char_first,
                           add_rating, tag_inputs)
     query.entries = {
@@ -101,6 +105,33 @@ class FilterTest(unittest.TestCase):
         query = run(keep='hat', exclude='hat')[0]
         self.assertEqual(run(query=query)[4], '')
         self.assertNotIn('hat', run(query=query)[2])
+
+    def test_series_have_the_threshold_of_characters(self):
+        strict = CHARACTERS | {'outdoors'}
+        tags = run(strict=strict, char_threshold=0.45)[2]
+        self.assertNotIn('outdoors', tags)
+        self.assertIn("jeanne d'arc (fate)", tags)
+        # but they are not put first with the characters
+        tags = run(strict=strict, char_threshold=0.4, char_first=True)[2]
+        self.assertEqual(list(tags)[:3],
+                         ['hatsune miku', "jeanne d'arc (fate)", '1girl'])
+
+    def test_thresholds_of_the_model(self):
+        # for each tag its own, where the model has one; the names are those
+        # of the model, with underscores
+        own = {'long_hair': 0.9, 'hat': 0.3, 'hatsune_miku': 2.0}
+        tags = run(own=own, threshold=0.45)[2]
+        self.assertNotIn('long hair', tags)
+        self.assertNotIn('hatsune miku', tags)
+        self.assertIn('smile (test)', tags)
+        self.assertNotIn('outdoors', tags)
+        # a slider at 1 still means none of them
+        _, _, tags, lost, _ = run(own=own, threshold=1)
+        self.assertEqual(list(tags), [])
+        self.assertIn('1girl', lost)
+        # the thresholds of another model are not used
+        tags = run(query=QData(), threshold=0.45)[2]
+        self.assertIn('long hair', tags)
 
     def test_maximum_number_of_tags(self):
         shared.opts.tagger_count_threshold = 3

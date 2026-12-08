@@ -18,7 +18,8 @@ except ImportError:
 
 from tagger_neo import interrogator as it_module
 from tagger_neo.taggers import (
-    OnnxTagger, Spec, find_local, local_tagger, read_tags, taggers)
+    OnnxTagger, Spec, find_local, local_tagger, read_tags, scan_local,
+    taggers)
 
 HALF = (0.5, 0.5, 0.5)
 BICUBIC = Image.Resampling.BICUBIC
@@ -150,6 +151,190 @@ class LocalTest(unittest.TestCase):
                                        ('solo', 'general')])
 
 
+class ScanTest(unittest.TestCase):
+    """ the folders of the user become models of the list """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()  # pylint: disable=R1732
+        self.root = Path(self.tmp.name)
+        self.models = {
+            'wd': it_module.WaifuDiffusionInterrogator('WD', repo_id='a/wd'),
+            **taggers()}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def folder(self, name, *files, table=''):
+        (self.root / name).mkdir()
+        for file in files:
+            (self.root / name / file).write_text(table, encoding='utf-8')
+        return self.root / name
+
+    def scan(self):
+        before = list(self.models)
+        scan_local(self.root, self.models)
+        return [key for key in self.models if key not in before]
+
+    def test_nothing(self):
+        self.assertEqual(self.scan(), [])
+
+    def test_wd_tagger(self):
+        folder = self.folder('mine', 'model.onnx', 'other.csv',
+                             'selected_tags.csv')
+        self.assertEqual(self.scan(), ['mine'])
+        mine = self.models['mine']
+        self.assertIsInstance(mine, it_module.WaifuDiffusionInterrogator)
+        self.assertFalse(mine.is_hf)
+        self.assertEqual(Path(mine.local_model), folder / 'model.onnx')
+        self.assertEqual(Path(mine.local_tags), folder / 'selected_tags.csv')
+
+    def test_other_kind(self):
+        folder = self.folder('mine', 'joy.onnx', 'top_tags.txt')
+        self.assertEqual(self.scan(), ['mine'])
+        mine = self.models['mine']
+        self.assertIsInstance(mine, OnnxTagger)
+        self.assertEqual(mine.spec, self.models['joytag'].spec)
+        self.assertTrue(mine.exact)
+        self.assertEqual(mine.local, (str(folder / 'joy.onnx'),
+                                      str(folder / 'top_tags.txt')))
+        # the one that is downloaded is left as it was
+        self.assertIsNone(self.models['joytag'].local)
+
+    def test_twice(self):
+        self.folder('mine', 'joy.onnx', 'top_tags.txt')
+        self.scan()
+        mine = self.models['mine']
+        self.assertEqual(self.scan(), [])
+        self.assertIs(self.models['mine'], mine)
+
+    def test_folder_named_as_a_model(self):
+        folder = self.folder('joytag', 'model.onnx', 'top_tags.txt')
+        joytag = self.models['joytag']
+        self.assertEqual(self.scan(), [])
+        self.assertIs(self.models['joytag'], joytag)
+        self.assertEqual(joytag.local, (str(folder / 'model.onnx'),
+                                        str(folder / 'top_tags.txt')))
+
+    def test_folder_named_as_a_model_without_its_tags(self):
+        self.folder('joytag', 'model.onnx', 'selected_tags.csv')
+        self.assertEqual(self.scan(), [])
+        self.assertIsNone(self.models['joytag'].local)
+
+    def test_skipped(self):
+        (self.root / 'file.txt').write_text('', encoding='utf-8')
+        self.folder('none')
+        self.folder('two', 'a.onnx', 'b.onnx', 'selected_tags.csv')
+        self.folder('no tags', 'a.onnx', 'readme.txt')
+        self.assertEqual(self.scan(), [])
+
+
+class GpuHintTest(unittest.TestCase):
+    """ a video card that onnxruntime does not use is told of, once """
+
+    class Ort:
+        def __init__(self, *providers):
+            self.providers = list(providers)
+
+        def get_available_providers(self):
+            return self.providers
+
+    def setUp(self):
+        self.torch = it_module.sys.modules.get('torch')
+        self.use_cpu = it_module.use_cpu
+        # other tests leave it on
+        it_module.use_cpu = False
+        it_module.gpu_hint_given = False
+
+    def tearDown(self):
+        it_module.use_cpu = self.use_cpu
+        if self.torch is None:
+            it_module.sys.modules.pop('torch', None)
+        else:
+            it_module.sys.modules['torch'] = self.torch
+
+    @staticmethod
+    def card(there):
+        cuda = type('Cuda', (), {'is_available': staticmethod(lambda: there)})
+        it_module.sys.modules['torch'] = type('Torch', (), {'cuda': cuda})
+
+    def test_card_that_is_not_used(self):
+        self.card(True)
+        self.assertTrue(it_module.has_idle_gpu(
+            self.Ort('CPUExecutionProvider')))
+
+    def test_card_that_is_used(self):
+        self.card(True)
+        self.assertFalse(it_module.has_idle_gpu(
+            self.Ort('CUDAExecutionProvider', 'CPUExecutionProvider')))
+
+    def test_no_card(self):
+        self.card(False)
+        self.assertFalse(it_module.has_idle_gpu(
+            self.Ort('CPUExecutionProvider')))
+
+    def test_processor_asked_for(self):
+        self.card(True)
+        it_module.use_cpu = True
+        self.assertFalse(it_module.has_idle_gpu(
+            self.Ort('CPUExecutionProvider')))
+
+    def test_once(self):
+        self.card(True)
+        ort = self.Ort('CPUExecutionProvider')
+        it_module.hint_at_gpu(ort)
+        self.assertTrue(it_module.gpu_hint_given)
+        self.assertNotIn('{', it_module.GPU_HINT.format(python='python'))
+
+
+class OwnThresholdsTest(unittest.TestCase):
+    """ the thresholds CL Tagger v2 has for each of its tags """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()  # pylint: disable=R1732
+        self.folder = Path(self.tmp.name)
+        names = ['long hair', 'solo', 'hatsune miku', 'rare tag']
+        vocabulary = {
+            'idx_to_tag': {str(i): name for i, name in enumerate(names)},
+            'tag_to_category': {'hatsune miku': 'Character'}}
+        self.tags = self.folder / 'model_vocabulary.json'
+        self.tags.write_text(json.dumps(vocabulary), encoding='utf-8')
+        self.tagger = local_tagger('mine', 'cl-tagger-v2')
+        self.tagger.use_local(str(self.folder / 'model.onnx'),
+                              str(self.tags))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def save(self, best, score):
+        np.savez(self.folder / 'model_tag_metrics.npz',
+                 best_thr=np.array(best, np.float32),
+                 best_f1=np.array(score, np.float32))
+
+    def test_without_the_file(self):
+        self.assertIsNone(self.tagger.own_thresholds())
+
+    def test_thresholds(self):
+        self.save([0.52, 0.1, 0.7, 0.4], [0.8, 0.9, float('nan'), 0.01])
+        own = self.tagger.own_thresholds()
+        self.assertEqual(list(own), ['long_hair', 'solo', 'hatsune_miku',
+                                     'rare_tag'])
+        self.assertAlmostEqual(own['long_hair'], 0.52, places=5)
+        # not below the minimum
+        self.assertEqual(own['solo'], 0.3)
+        self.assertAlmostEqual(own['hatsune_miku'], 0.7, places=5)
+        # a tag that was right too seldom is never given
+        self.assertGreater(own['rare_tag'], 1)
+
+    def test_file_for_other_tags(self):
+        self.save([0.5], [0.5])
+        self.assertIsNone(self.tagger.own_thresholds())
+
+    def test_only_cl_tagger_v2(self):
+        for key, tagger in taggers().items():
+            self.assertEqual(tagger.metrics_path is not None,
+                             key == 'cl-tagger-v2', key)
+
+
 class PreprocessTest(unittest.TestCase):
     @staticmethod
     def tagger(spec: Spec) -> OnnxTagger:
@@ -268,6 +453,10 @@ class PredictTest(unittest.TestCase):
         self.assertEqual(list(tags), ['1girl', 'hatsune_miku', 'vocaloid'])
         self.assertAlmostEqual(tags['vocaloid'], sigmoid(5), places=5)
         self.assertEqual(self.tagger.character_tags(), {'hatsune_miku'})
+        # the series has the threshold of the characters
+        self.assertEqual(self.tagger.strict_tags(),
+                         {'hatsune_miku', 'vocaloid'})
+        self.assertIsNone(self.tagger.own_thresholds())
 
     def test_floor(self):
         black = Image.new('RGB', (8, 8), (0, 0, 0))

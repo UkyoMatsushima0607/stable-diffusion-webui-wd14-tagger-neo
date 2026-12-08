@@ -65,6 +65,10 @@ def on_interrogator_picked(name: str) -> Tuple:
     if character is not None:
         text += f', character tags {character}'
     text += '.'
+    if picked.own_thresholds_file() and             getattr(shared.opts, 'tagger_own_thresholds', True):
+        text = (f'{html_esc(name)} has a threshold of its own for each '
+                'tag, which is used instead of the two thresholds. That '
+                'can be turned off in the settings.')
     if picked.floor > CONFIDENCE_FLOOR:
         # the sliders go lower than what this model is kept of
         text += f' Tags below {picked.floor} are not kept for this model.'
@@ -91,6 +95,16 @@ def apply_settings(
 def find_interrogator(name: str) -> Optional[It]:
     return next((i for i in utils.interrogators.values() if i.name == name),
                 None)
+
+
+def unload_others(interrogator: It) -> None:
+    """ A loaded model keeps its video memory, some of them 3 GB: after a
+    look at what each of the models makes of an image, that is half of the
+    memory of a large video card. """
+    if getattr(shared.opts, 'tagger_unload_others', True):
+        for other in utils.interrogators.values():
+            if other is not interrogator:
+                other.unload()
 
 
 def on_interrogate(progress=gr.Progress(), *args) -> COMMON_OUTPUT:
@@ -121,6 +135,7 @@ def on_interrogate(progress=gr.Progress(), *args) -> COMMON_OUTPUT:
     def report(done: int, total: int) -> None:
         progress((done, total), desc='Interrogating', unit='images')
 
+    unload_others(interrogator)
     interrogator.batch_interrogate(session, report)
     result = search_filter(filt, session)
     return result[:6] + (skipped + (result[6] or ''),)
@@ -147,6 +162,7 @@ def on_interrogate_image(
     if interrogator is None:
         return (None,) * 6 + (f"'{html_esc(str(name))}': invalid interrogator",)
 
+    unload_others(interrogator)
     interrogator.interrogate_image(image, session)
     return search_filter(filt, session)
 

@@ -54,7 +54,7 @@ def on_ui_settings():
         info=shared.OptionInfo(
             1.0,
             label='Images the model is given at once, for a directory of '
-                  'images (not local models of the WD14 v2 kind; more is a '
+                  'images (not local models that take one only; more is a '
                   'little faster and takes more video memory)',
             section=section,
             component=slider_wrapper,
@@ -67,6 +67,23 @@ def on_ui_settings():
             True,
             label='Set the thresholds to those of its author when an '
                   'interrogator is picked',
+            section=section,
+        ),
+    )
+    shared.opts.add_option(
+        key='tagger_own_thresholds',
+        info=shared.OptionInfo(
+            True,
+            label='Use the threshold a model has for each of its tags, '
+                  'instead of the two thresholds (CL Tagger v2)',
+            section=section,
+        ),
+    )
+    shared.opts.add_option(
+        key='tagger_unload_others',
+        info=shared.OptionInfo(
+            True,
+            label='Unload the other models when one is used',
             section=section,
         ),
     )
