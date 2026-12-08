@@ -1,13 +1,21 @@
-"""Install requirements for WD14-tagger."""
-import os
-import sys
-
-from launch import run  # pylint: disable=import-error
+"""Install requirements for WD14-tagger (Forge Neo)."""
+from launch import is_installed, run_pip  # pylint: disable=import-error
 
 NAME = "WD14-tagger"
-req_file = os.path.join(os.path.dirname(os.path.realpath(__file__)),
-                        "requirements.txt")
-print(f"loading {NAME} reqs from {req_file}")
-run(f'"{sys.executable}" -m pip install -q -r "{req_file}"',
-    f"Checking {NAME} requirements.",
-    f"Couldn't install {NAME} requirements.")
+
+# import name -> pip package. Everything else the tagger needs ships with
+# Forge Neo itself. tensorflow and deepdanbooru are only needed for
+# DeepDanbooru projects and are installed on first use of such a model.
+REQS = {
+    "jsonschema": "jsonschema",
+    "pandas": "pandas",
+    "cv2": "opencv-python",
+}
+
+for module, package in REQS.items():
+    if not is_installed(module):
+        run_pip(f"install {package}", f"{NAME} requirement: {package}")
+
+# onnxruntime-gpu provides the same module; do not install both
+if not is_installed("onnxruntime"):
+    run_pip("install onnxruntime", f"{NAME} requirement: onnxruntime")

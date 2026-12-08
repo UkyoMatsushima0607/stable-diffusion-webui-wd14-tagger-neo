@@ -1,12 +1,19 @@
 """Purpose: Pydantic models for the API."""
 from typing import List, Dict
 
-from modules.api import models as sd_models  # pylint: disable=E0401
 from pydantic import BaseModel, Field
 
 
-class TaggerInterrogateRequest(sd_models.InterrogateRequest):
+class TaggerInterrogateRequest(BaseModel):
     """Interrogate request model"""
+    # modules.api.models.InterrogateRequest was removed in Forge Neo, so the
+    # image field it provided is declared here
+    image: str = Field(
+        default='',
+        title='Image',
+        description='Image to work on, must be a Base64 string containing '
+                    'the image\'s data.',
+    )
     model: str = Field(
         title='Model',
         description='The interrogate model used.',

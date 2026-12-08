@@ -13,7 +13,8 @@ except ImportError:
 from html import escape as html_esc
 
 from modules import ui  # pylint: disable=import-error
-from modules import generation_parameters_copypaste as parameters_copypaste  # pylint: disable=import-error # noqa
+from modules.ui_components import ToolButton  # pylint: disable=import-error
+from modules import infotext_utils as parameters_copypaste  # pylint: disable=import-error # noqa
 
 try:
     from modules.call_queue import wrap_gradio_gpu_call
@@ -33,6 +34,13 @@ COMMON_OUTPUT = Tuple[
     Optional[Dict[str, float]],  # excluded tag confidences
     str,               # error message
 ]
+
+
+def gpu_call(func, n_outputs: int):
+    """ wrap_gradio_gpu_call, with on error as many outputs as the event has:
+    everything is left as it was and the message goes to the last (info) """
+    return wrap_gradio_gpu_call(
+        func, extra_outputs=[gr.update()] * (n_outputs - 1))
 
 
 def unload_interrogators() -> Tuple[str]:
@@ -84,14 +92,6 @@ def on_interrogate(
 
 def on_gallery() -> List:
     return QData.get_image_dups()
-
-
-def on_interrogate_image(*args) -> COMMON_OUTPUT:
-    # hack brcause image interrogaion occurs twice
-    It.odd_increment = It.odd_increment + 1
-    if It.odd_increment & 1 == 1:
-        return (None,) * 6 + ('',)
-    return on_interrogate_image_submit(*args)
 
 
 def on_interrogate_image_submit(
@@ -183,7 +183,7 @@ def on_ui_tabs():
                     with gr.TabItem(label='Single process'):
                         image = gr.Image(
                             label='Source',
-                            source='upload',
+                            sources=['upload', 'clipboard'],
                             interactive=True,
                             type="pil"
                         )
@@ -231,7 +231,6 @@ def on_ui_tabs():
 
                 info = gr.HTML(
                     label='Info',
-                    interactive=False,
                     elem_classes=['info']
                 )
 
@@ -246,8 +245,9 @@ def on_ui_tabs():
                             value=available_presets[0]
                         )
 
-                        save_preset_button = gr.Button(
-                            value=ui.save_style_symbol
+                        save_preset_button = ToolButton(
+                            value=ui.save_style_symbol,
+                            tooltip='Save preset'
                         )
 
                         ui.create_refresh_button(
@@ -368,13 +368,16 @@ def on_ui_tabs():
                         )
 
                         with gr.Row():
-                            parameters_copypaste.bind_buttons(
-                                parameters_copypaste.create_buttons(
-                                    ["txt2img", "img2img"],
-                                ),
-                                None,
-                                tags
-                            )
+                            # bind_buttons() was removed in Forge Neo
+                            for tab, button in parameters_copypaste                                    .create_buttons(["txt2img", "img2img"])                                    .items():
+                                parameters_copypaste                                    .register_paste_params_button(
+                                        parameters_copypaste.ParamBinding(
+                                            paste_button=button,
+                                            tabname=tab,
+                                            source_text_component=tags,
+                                            source_image_component=None,
+                                        )
+                                    )
                         rating_confidences = gr.Label(
                             label='Rating confidences',
                             elem_id='rating-confidences',
@@ -434,13 +437,13 @@ def on_ui_tabs():
 
         # Input textboxes (blur == lose focus)
         for tag in TAG_INPUTS:
-            tag_input[tag].blur(fn=wrap_gradio_gpu_call(It.set(tag)),
+            tag_input[tag].blur(fn=gpu_call(It.set(tag), 2),
                                 inputs=[tag_input[tag]],
                                 outputs=[tag_input[tag], info])
 
-        input_glob.blur(fn=wrap_gradio_gpu_call(It.set("input_glob")),
+        input_glob.blur(fn=gpu_call(It.set("input_glob"), 2),
                         inputs=[input_glob], outputs=[input_glob, info])
-        output_dir.blur(fn=wrap_gradio_gpu_call(It.set("output_dir")),
+        output_dir.blur(fn=gpu_call(It.set("output_dir"), 2),
                         inputs=[output_dir], outputs=[output_dir, info])
 
         tab_gallery.select(fn=on_gallery, inputs=[], outputs=[gallery])
@@ -450,17 +453,17 @@ def on_ui_tabs():
 
         # search input textbox
         for fun in [tag_search_selection.change, tag_search_selection.submit]:
-            fun(fn=wrap_gradio_gpu_call(search_filter),
+            fun(fn=gpu_call(search_filter, 7),
                 inputs=[tag_search_selection], outputs=common_output)
 
         # buttons to move tags (right)
         mv_selection_to_keep.click(
-            fn=wrap_gradio_gpu_call(move_selection_to_keep),
+            fn=gpu_call(move_selection_to_keep, 3),
             inputs=[tag_search_selection],
             outputs=[tag_search_selection, tag_input["keep"], info])
 
         mv_selection_to_exclude.click(
-            fn=wrap_gradio_gpu_call(move_selection_to_exclude),
+            fn=gpu_call(move_selection_to_exclude, 3),
             inputs=[tag_search_selection],
             outputs=[tag_search_selection, tag_input["exclude"], info])
 
@@ -468,13 +471,13 @@ def on_ui_tabs():
                        [tag_input[tag] for tag in TAG_INPUTS]
 
         # interrogation events
-        image_submit.click(fn=wrap_gradio_gpu_call(on_interrogate_image_submit),
-             inputs=[image] + common_input, outputs=common_output)
+        # gradio 4 fires upload once for a new image, so the old "change
+        # fires twice" workaround is not needed anymore
+        for fun in [image_submit.click, image.upload]:
+            fun(fn=gpu_call(on_interrogate_image_submit, 7),
+                inputs=[image] + common_input, outputs=common_output)
 
-        image.change(fn=wrap_gradio_gpu_call(on_interrogate_image),
-             inputs=[image] + common_input, outputs=common_output)
-
-        batch_submit.click(fn=wrap_gradio_gpu_call(on_interrogate),
+        batch_submit.click(fn=gpu_call(on_interrogate, 7),
                            inputs=[input_glob, output_dir] + common_input,
                            outputs=common_output)
 

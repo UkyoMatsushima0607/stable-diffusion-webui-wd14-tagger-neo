@@ -5,10 +5,10 @@
  * @param {Element} $rootElement
  * @returns {Promise<HTMLElement>}
  */
-function waitQuerySelector(selector, timeout = 5000, $rootElement = gradioApp()) {
+function waitQuerySelector(selector, timeout = 60000, $rootElement = gradioApp()) {
     return new Promise((resolve, reject) => {
         const element = $rootElement.querySelector(selector)
-        if (document.querySelector(element)) {
+        if (element) {
             return resolve(element)
         }
 
@@ -62,14 +62,16 @@ function tag_clicked(tag, is_inverse) {
     value += ', ';
   }
   // besides setting the value an event needs to be triggered or the value isn't actually stored.
-  const input_event = new Event('input');
-  $selectedTextarea.querySelector('textarea').value = value + escapedTag;
-  $selectedTextarea.dispatchEvent(input_event);
-  const input_event2 = new Event('blur');
-  $selectedTextarea.dispatchEvent(input_event2);
+  // gradio 4 listens on the textarea itself, not on its wrapper
+  const $textarea = $selectedTextarea.querySelector('textarea');
+  $textarea.value = value + escapedTag;
+  $textarea.dispatchEvent(new Event('input', { bubbles: true }));
+  $textarea.dispatchEvent(new Event('blur'));
 }
 
-document.addEventListener('DOMContentLoaded', () => {
+// the gradio 4 ui of Forge Neo takes longer to build than the old 5s timeout,
+// so start looking once the webui reports that the ui is there
+onUiLoaded(() => {
     Promise.all([
         // option texts
         waitQuerySelector('#keep-tags'),

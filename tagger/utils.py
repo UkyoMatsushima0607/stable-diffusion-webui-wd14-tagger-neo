@@ -47,6 +47,26 @@ interrogators: Dict[str, Interrogator] = {
         'WD14 moat tagger v2',
         repo_id='SmilingWolf/wd-v1-4-moat-tagger-v2'
     ),
+    'wd-vit.v3': WaifuDiffusionInterrogator(
+        'WD ViT v3',
+        repo_id='SmilingWolf/wd-vit-tagger-v3',
+    ),
+    'wd-convnext.v3': WaifuDiffusionInterrogator(
+        'WD ConvNeXT v3',
+        repo_id='SmilingWolf/wd-convnext-tagger-v3',
+    ),
+    'wd-swinv2.v3': WaifuDiffusionInterrogator(
+        'WD SwinV2 v3',
+        repo_id='SmilingWolf/wd-swinv2-tagger-v3',
+    ),
+    'wd-vit-large.v3': WaifuDiffusionInterrogator(
+        'WD ViT Large v3',
+        repo_id='SmilingWolf/wd-vit-large-tagger-v3',
+    ),
+    'wd-eva02-large.v3': WaifuDiffusionInterrogator(
+        'WD EVA02 Large v3',
+        repo_id='SmilingWolf/wd-eva02-large-tagger-v3',
+    ),
     'mld-caformer.dec-5-97527': MLDanbooruInterrogator(
         'ML-Danbooru Caformer dec-5-97527',
         repo_id='deepghs/ml-danbooru-onnx',
@@ -63,10 +83,10 @@ interrogators: Dict[str, Interrogator] = {
 def refresh_interrogators() -> List[str]:
     """Refreshes the interrogators list"""
     # load deepdanbooru project
-    ddp_path = shared.cmd_opts.deepdanbooru_projects_path
+    ddp_path = getattr(shared.cmd_opts, 'deepdanbooru_projects_path', None)
     if ddp_path is None:
         ddp_path = default_ddp_path
-    onnx_path = shared.cmd_opts.onnxtagger_path
+    onnx_path = getattr(shared.cmd_opts, 'onnxtagger_path', None)
     if onnx_path is None:
         onnx_path = default_onnx_path
     os.makedirs(ddp_path, exist_ok=True)
@@ -118,8 +138,10 @@ def refresh_interrogators() -> List[str]:
                 interrogators[path.name] = WaifuDiffusionInterrogator(
                     'Z3D-E621-Convnext', is_hf=False)
             else:
-                raise NotImplementedError(f"Add {path.name} resolution similar"
-                                          "to above here")
+                # any other folder: a local WD-style model (one .onnx with
+                # its selected_tags.csv), instead of crashing the whole tab
+                interrogators[path.name] = WaifuDiffusionInterrogator(
+                    path.name, is_hf=False)
 
         interrogators[path.name].local_model = str(local_path)
         interrogators[path.name].local_tags = str(tags_path)

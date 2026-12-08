@@ -4,6 +4,7 @@ import json
 
 from typing import Tuple, List, Dict
 from pathlib import Path
+import gradio as gr
 from gradio.context import Context
 from modules.images import sanitize_filename_part  # pylint: disable=E0401
 
@@ -91,7 +92,8 @@ class Preset:
                 if config['value'] not in component.choices:
                     config['value'] = None
 
-            outputs.append(component.update(**config))
+            # component.update() was removed in gradio 4
+            outputs.append(gr.update(**config))
 
         return (*outputs, 'successfully loaded the preset')
 

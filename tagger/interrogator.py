@@ -22,20 +22,22 @@ from . import dbimutils  # pylint: disable=import-error # noqa
 Its = settings.InterrogatorSettings
 
 # select a device to process
-use_cpu = ('all' in shared.cmd_opts.use_cpu) or (
-    'interrogate' in shared.cmd_opts.use_cpu)
+# Forge Neo has no --use-cpu option, so it may be absent
+_use_cpu_opt = getattr(shared.cmd_opts, 'use_cpu', None) or []
+use_cpu = ('all' in _use_cpu_opt) or ('interrogate' in _use_cpu_opt)
 
 # https://onnxruntime.ai/docs/execution-providers/
 # https://github.com/toriato/stable-diffusion-webui-wd14-tagger/commit/e4ec460122cf674bbf984df30cdb10b4370c1224#r92654958
 onnxrt_providers = ['CUDAExecutionProvider', 'CPUExecutionProvider']
 
-if shared.cmd_opts.additional_device_ids is not None:
-    m = re_match(r'([cg])pu:\d+$', shared.cmd_opts.additional_device_ids)
+_device_ids = getattr(shared.cmd_opts, 'additional_device_ids', None)
+if _device_ids is not None:
+    m = re_match(r'([cg])pu:\d+$', _device_ids)
     if m is None:
-        raise ValueError('--device-id is not cpu:<nr> or gpu:<nr>')
+        raise ValueError('--additional-device-ids is not cpu:<nr> or gpu:<nr>')
     if m.group(1) == 'c':
         onnxrt_providers.pop(0)
-    TF_DEVICE_NAME = f'/{shared.cmd_opts.additional_device_ids}'
+    TF_DEVICE_NAME = f'/{_device_ids}'
 elif use_cpu:
     TF_DEVICE_NAME = '/cpu:0'
     onnxrt_providers.pop(0)
@@ -360,6 +362,14 @@ def get_onnxrt():
     return onnxruntime
 
 
+def get_onnxrt_providers(ort) -> List[str]:
+    """ only request providers this onnxruntime build actually has, the plain
+    (cpu) onnxruntime package would otherwise warn about CUDA on every load """
+    available = ort.get_available_providers()
+    providers = [p for p in onnxrt_providers if p in available]
+    return providers or ['CPUExecutionProvider']
+
+
 class WaifuDiffusionInterrogator(Interrogator):
     """ Interrogator for Waifu Diffusion models """
     def __init__(
@@ -430,10 +440,10 @@ class WaifuDiffusionInterrogator(Interrogator):
     def load(self) -> None:
         model_path, tags_path = self.download()
         ort = get_onnxrt()
-        self.model = ort.InferenceSession(model_path,
-                                          providers=onnxrt_providers)
+        providers = get_onnxrt_providers(ort)
+        self.model = ort.InferenceSession(model_path, providers=providers)
 
-        print(f'Loaded {self.name} model from {self.repo_id}')
+        print(f'Loaded {self.name} model from {self.repo_id} ({providers[0]})')
         self.tags = read_csv(tags_path)
 
     def interrogate(
@@ -461,8 +471,6 @@ class WaifuDiffusionInterrogator(Interrogator):
         # PIL RGB to OpenCV BGR
         image = image[:, :, ::-1]
 
-        tags = dict
-
         image = dbimutils.make_square(image, height)
         image = dbimutils.smart_resize(image, height)
         image = image.astype(float32)
@@ -473,15 +481,16 @@ class WaifuDiffusionInterrogator(Interrogator):
         label_name = self.model.get_outputs()[0].name
         confidences = self.model.run([label_name], {input_name: image})[0]
 
-        tags = self.tags[:][['name']]
-        tags['confidences'] = confidences[0]
+        # plain python floats: numpy scalars can not be written to db.json
+        names = self.tags['name'].tolist()
+        confs = [float(x) for x in confidences[0]]
 
         # first 4 items are for rating (general, sensitive, questionable,
         # explicit)
-        ratings = dict(tags[:4].values)
+        ratings = dict(zip(names[:4], confs[:4]))
 
         # rest are regular tags
-        tags = dict(tags[4:].values)
+        tags = dict(zip(names[4:], confs[4:]))
 
         return ratings, tags
 
@@ -619,9 +628,9 @@ class MLDanbooruInterrogator(Interrogator):
         model_path, tags_path = self.download()
 
         ort = get_onnxrt()
-        self.model = ort.InferenceSession(model_path,
-                                          providers=onnxrt_providers)
-        print(f'Loaded {self.name} model from {model_path}')
+        providers = get_onnxrt_providers(ort)
+        self.model = ort.InferenceSession(model_path, providers=providers)
+        print(f'Loaded {self.name} model from {model_path} ({providers[0]})')
 
         with open(tags_path, 'r', encoding='utf-8') as filen:
             self.tags = json.load(filen)
