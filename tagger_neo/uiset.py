@@ -14,8 +14,8 @@ from collections import defaultdict
 from PIL import Image
 
 from modules import shared  # pylint: disable=import-error
-from tagger import format as tags_format  # pylint: disable=import-error
-from tagger import settings  # pylint: disable=import-error
+from tagger_neo import format as tags_format  # pylint: disable=import-error
+from tagger_neo import settings  # pylint: disable=import-error
 
 Its = settings.InterrogatorSettings
 

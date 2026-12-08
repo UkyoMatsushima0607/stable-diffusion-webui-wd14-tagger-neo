@@ -8,9 +8,9 @@ from modules import shared, scripts  # pylint: disable=import-error
 from modules.shared import models_path  # pylint: disable=import-error
 
 default_onnx_path = Path(models_path, 'TaggerOnnx')
-from tagger.preset import Preset  # pylint: disable=import-error
-from tagger.interrogator import Interrogator, MLDanbooruInterrogator  # pylint: disable=E0401 # noqa: E501
-from tagger.interrogator import WaifuDiffusionInterrogator  # pylint: disable=E0401 # noqa: E501
+from tagger_neo.preset import Preset  # pylint: disable=import-error
+from tagger_neo.interrogator import Interrogator, MLDanbooruInterrogator  # pylint: disable=E0401 # noqa: E501
+from tagger_neo.interrogator import WaifuDiffusionInterrogator  # pylint: disable=E0401 # noqa: E501
 
 preset = Preset(Path(scripts.basedir(), 'presets'))
 

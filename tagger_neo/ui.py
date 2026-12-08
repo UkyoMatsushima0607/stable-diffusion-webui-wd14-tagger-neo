@@ -12,9 +12,9 @@ from modules.ui_components import ToolButton  # pylint: disable=import-error
 from modules import infotext_utils as parameters_copypaste  # pylint: disable=import-error # noqa
 from modules.call_queue import wrap_gradio_gpu_call  # pylint: disable=import-error # noqa
 
-from tagger import utils  # pylint: disable=import-error
-from tagger.interrogator import Interrogator as It  # pylint: disable=E0401
-from tagger.uiset import IOData, QData  # pylint: disable=import-error
+from tagger_neo import utils  # pylint: disable=import-error
+from tagger_neo.interrogator import Interrogator as It  # pylint: disable=E0401
+from tagger_neo.uiset import IOData, QData  # pylint: disable=import-error
 
 TAG_INPUTS = ["add", "keep", "exclude", "search", "replace"]
 COMMON_OUTPUT = Tuple[
@@ -127,7 +127,7 @@ def tag_link(tag: str, is_included: bool) -> str:
     # character names), then escaped to sit in the html attribute
     arg = html_esc(json.dumps(tag))
     included = 'true' if is_included else 'false'
-    return f'<a href="javascript:tag_clicked({arg},{included})">' \
+    return f'<a href="javascript:tagger_neo_tag_clicked({arg},{included})">' \
            f'{html_esc(tag)}</a>'
 
 
@@ -186,6 +186,9 @@ def move_selection_to_exclude(filt: str, current: str) -> Tuple[str, str]:
 def on_ui_tabs():
     """ configures the ui on the tagger tab """
     # If checkboxes misbehave you have to adapt the default.json preset
+    # The elem_id's start with tagger-neo-, so that they can not clash with
+    # those of the original extension (whose javascript loads even when its
+    # python fails).
     tag_input = {}
 
     with gr.Blocks(analytics_enabled=False) as tagger_interface:
@@ -257,7 +260,7 @@ def on_ui_tabs():
                             selected_preset,
                             lambda: None,
                             lambda: {'choices': utils.preset.list()},
-                            'refresh_preset'
+                            'tagger_neo_refresh_preset'
                         )
 
                     with gr.Row(variant='compact'):
@@ -282,7 +285,7 @@ def on_ui_tabs():
                             interrogator,
                             lambda: None,
                             lambda: {'choices': refresh()},
-                            'refresh_interrogator'
+                            'tagger_neo_refresh_interrogator'
                         )
 
                     unload_all_models = gr.Button(
@@ -292,7 +295,7 @@ def on_ui_tabs():
                         tag_input["add"] = utils.preset.component(
                             gr.Textbox,
                             label='Additional tags (comma split)',
-                            elem_id='additional-tags'
+                            elem_id='tagger-neo-additional-tags'
                         )
                     with gr.Row(variant='compact'):
                         threshold = utils.preset.component(
@@ -334,23 +337,23 @@ def on_ui_tabs():
                         tag_input["search"] = utils.preset.component(
                             gr.Textbox,
                             label='Search tag, .. ->',
-                            elem_id='search-tags'
+                            elem_id='tagger-neo-search-tags'
                         )
                         tag_input["replace"] = utils.preset.component(
                             gr.Textbox,
                             label='-> Replace tag, ..',
-                            elem_id='replace-tags'
+                            elem_id='tagger-neo-replace-tags'
                         )
                     with gr.Row(variant='compact'):
                         tag_input["keep"] = utils.preset.component(
                             gr.Textbox,
                             label='Keep tag, ..',
-                            elem_id='keep-tags'
+                            elem_id='tagger-neo-keep-tags'
                         )
                         tag_input["exclude"] = utils.preset.component(
                             gr.Textbox,
                             label='Exclude tag, ..',
-                            elem_id='exclude-tags'
+                            elem_id='tagger-neo-exclude-tags'
                         )
 
             # output components
@@ -377,7 +380,7 @@ def on_ui_tabs():
                         # sending it to txt2img or img2img
                         tags = gr.Textbox(
                             label='Tags',
-                            elem_id='tagger-tags-text',
+                            elem_id='tagger-neo-tags-text',
                             lines=3,
                             show_copy_button=True,
                             interactive=True,
@@ -399,31 +402,31 @@ def on_ui_tabs():
                         # clickable tags to populate excluded tags
                         html_tags = gr.HTML(
                             label='Tags',
-                            elem_id='tagger-tags',
+                            elem_id='tagger-neo-tags',
                         )
                         rating_confidences = gr.Label(
                             label='Rating confidences',
-                            elem_id='rating-confidences',
+                            elem_id='tagger-neo-rating-confidences',
                         )
                         tag_confidences = gr.Label(
                             label='Tag confidences',
-                            elem_id='tag-confidences',
+                            elem_id='tagger-neo-tag-confidences',
                         )
                     with gr.TabItem(label='Excluded tags'):
                         # clickable tags to populate keep tags
                         discarded_tags = gr.HTML(
                             label='Tags',
-                            elem_id='tagger-discarded-tags',
+                            elem_id='tagger-neo-discarded-tags',
                         )
                         excluded_tag_confidences = gr.Label(
                             label='Excluded Tag confidences',
-                            elem_id='discard-tag-confidences',
+                            elem_id='tagger-neo-discard-tag-confidences',
                         )
                     tab_gallery = gr.TabItem(label='Gallery')
                     with tab_gallery:
                         gallery = gr.Gallery(
                             label='Gallery',
-                            elem_id='gallery',
+                            elem_id='tagger-neo-gallery',
                             columns=[2],
                             rows=[8],
                             object_fit="contain",
@@ -484,4 +487,6 @@ def on_ui_tabs():
                            common_input,
                            outputs=common_output)
 
-    return [(tagger_interface, "Tagger", "tagger")]
+    # the id (and with it the keys in ui-config.json) differs from that of
+    # the original extension, the title on the tab does not
+    return [(tagger_interface, "Tagger", "tagger_neo")]

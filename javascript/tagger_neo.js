@@ -1,3 +1,6 @@
+// All global names and element ids start with tagger_neo / tagger-neo, so that
+// this file can not clash with the javascript of the original extension.
+
 /**
  * wait until element is loaded and returns
  * @param {string} selector
@@ -5,7 +8,7 @@
  * @param {Element} $rootElement
  * @returns {Promise<HTMLElement>}
  */
-function waitQuerySelector(selector, timeout = 60000, $rootElement = gradioApp()) {
+function taggerNeoWaitQuerySelector(selector, timeout = 60000, $rootElement = gradioApp()) {
     return new Promise((resolve, reject) => {
         const element = $rootElement.querySelector(selector)
         if (element) {
@@ -40,16 +43,16 @@ function waitQuerySelector(selector, timeout = 60000, $rootElement = gradioApp()
     })
 }
 
-function tag_clicked(tag, is_inverse) {
+function tagger_neo_tag_clicked(tag, is_inverse) {
   // escaped characters
   const escapedTag = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
   // add the tag to the selected textarea
   let $selectedTextarea;
   if (is_inverse) {
-    $selectedTextarea = document.getElementById('keep-tags');
+    $selectedTextarea = document.getElementById('tagger-neo-keep-tags');
   } else {
-    $selectedTextarea = document.getElementById('exclude-tags');
+    $selectedTextarea = document.getElementById('tagger-neo-exclude-tags');
   }
   let value = $selectedTextarea.querySelector('textarea').value;
   // ignore if tag is already exist in textbox
@@ -74,15 +77,15 @@ function tag_clicked(tag, is_inverse) {
 onUiLoaded(() => {
     Promise.all([
         // option texts
-        waitQuerySelector('#keep-tags'),
-        waitQuerySelector('#exclude-tags'),
-        waitQuerySelector('#search-tags'),
-        waitQuerySelector('#replace-tags'),
+        taggerNeoWaitQuerySelector('#tagger-neo-keep-tags'),
+        taggerNeoWaitQuerySelector('#tagger-neo-exclude-tags'),
+        taggerNeoWaitQuerySelector('#tagger-neo-search-tags'),
+        taggerNeoWaitQuerySelector('#tagger-neo-replace-tags'),
 
         // tag-confident labels
-        waitQuerySelector('#rating-confidences'),
-        waitQuerySelector('#tag-confidences'),
-        waitQuerySelector('#discard-tag-confidences')
+        taggerNeoWaitQuerySelector('#tagger-neo-rating-confidences'),
+        taggerNeoWaitQuerySelector('#tagger-neo-tag-confidences'),
+        taggerNeoWaitQuerySelector('#tagger-neo-discard-tag-confidences')
     ]).then(elements => {
 
         const $keepTags = elements[0];

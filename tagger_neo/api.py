@@ -9,8 +9,8 @@ from modules.call_queue import queue_lock  # pylint: disable=import-error
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
-from tagger import utils  # pylint: disable=import-error
-from tagger import api_models as models  # pylint: disable=import-error
+from tagger_neo import utils  # pylint: disable=import-error
+from tagger_neo import api_models as models  # pylint: disable=import-error
 
 
 class Api:

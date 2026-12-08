@@ -2,9 +2,9 @@
 from PIL import Image, ImageFile
 
 from modules import script_callbacks  # pylint: disable=import-error
-from tagger.api import on_app_started  # pylint: disable=import-error
-from tagger.ui import on_ui_tabs  # pylint: disable=import-error
-from tagger.settings import on_ui_settings  # pylint: disable=import-error
+from tagger_neo.api import on_app_started  # pylint: disable=import-error
+from tagger_neo.ui import on_ui_tabs  # pylint: disable=import-error
+from tagger_neo.settings import on_ui_settings  # pylint: disable=import-error
 
 
 # if you do not initialize the Image object

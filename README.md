@@ -18,7 +18,7 @@ This is a fork of [picobyte/stable-diffusion-webui-wd14-tagger](https://github.c
    ```
 2. Restart the WebUI completely. A *Tagger* tab appears.
 
-If the original extension is installed, remove it first. Both use the same module names, so they cannot be installed side by side.
+If the original extension is installed, you can remove it: it does not load on Forge Neo. Leaving it does no harm, this fork uses names of its own for its folder, Python package, tab and javascript.
 
 The models are not included. A model is downloaded from HuggingFace the first time you interrogate with it; the large ones are over 1 GB.
 

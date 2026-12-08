@@ -11,8 +11,8 @@ from tqdm import tqdm
 from huggingface_hub import hf_hub_download
 
 from modules import shared
-from tagger import settings  # pylint: disable=import-error
-from tagger.uiset import QData, IOData  # pylint: disable=import-error
+from tagger_neo import settings  # pylint: disable=import-error
+from tagger_neo.uiset import QData, IOData  # pylint: disable=import-error
 from . import dbimutils  # pylint: disable=import-error # noqa
 
 Its = settings.InterrogatorSettings
