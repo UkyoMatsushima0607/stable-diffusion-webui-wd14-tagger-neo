@@ -2,7 +2,7 @@
 import os
 import json
 from re import match as re_match
-from typing import Tuple, List, Dict, Callable, Set, Optional
+from typing import Tuple, List, Dict, Set, Optional
 from pandas import read_csv
 from PIL import Image, UnidentifiedImageError
 from numpy import asarray, float32, expand_dims, exp
@@ -60,48 +60,13 @@ def create_session(model_path: str):
 class Interrogator:
     """ Interrogator class for tagger """
     # the raw input and output.
+    # set by the ui right before each interrogation
     input = {
         "cumulative": False,
         "unload_after": False,
-        "add": '',
-        "keep": '',
-        "exclude": '',
-        "search": '',
-        "replace": '',
-        "output_dir": '',
     }
+    # the last result, for the search field to filter
     output = None
-
-    @classmethod
-    def flip(cls, key):
-        def toggle():
-            cls.input[key] = not cls.input[key]
-        return toggle
-
-    @staticmethod
-    def get_errors() -> str:
-        errors = ''
-        if len(IOData.err) > 0:
-            # write errors in html pointer list, every error in a <li> tag
-            errors = IOData.error_msg()
-        if len(QData.err) > 0:
-            errors += 'Fix to write correct output:<br><ul><li>' + \
-                      '</li><li>'.join(QData.err) + '</li></ul>'
-        return errors
-
-    @classmethod
-    def set(cls, key: str) -> Callable[[str], Tuple[str, str]]:
-        def setter(val) -> Tuple[str, str]:
-            if key == 'input_glob':
-                IOData.update_input_glob(val)
-                return (val, cls.get_errors())
-            if val != cls.input[key]:
-                tgt_cls = IOData if key == 'output_dir' else QData
-                getattr(tgt_cls, "update_" + key)(val)
-                cls.input[key] = val
-            return (cls.input[key], cls.get_errors())
-
-        return setter
 
     @staticmethod
     def load_image(path: str) -> Image:

@@ -53,8 +53,8 @@ function tag_clicked(tag, is_inverse) {
   }
   let value = $selectedTextarea.querySelector('textarea').value;
   // ignore if tag is already exist in textbox
-  const pattern = new RegExp(`(^|,)\\s{0,}${escapedTag}\\s{0,}($|,)`);
-  if (pattern.test(value)) {
+  const listed = is_inverse ? tag : escapedTag;
+  if (value.split(',').some(x => x.trim() == listed)) {
     return;
   }
   const emptyRegex = new RegExp(`^\\s*$`);
@@ -63,10 +63,10 @@ function tag_clicked(tag, is_inverse) {
   }
   // besides setting the value an event needs to be triggered or the value isn't actually stored.
   // gradio 4 listens on the textarea itself, not on its wrapper
+  // keep tags are plain text, exclude tags are regular expressions
   const $textarea = $selectedTextarea.querySelector('textarea');
-  $textarea.value = value + escapedTag;
+  $textarea.value = value + (is_inverse ? tag : escapedTag);
   $textarea.dispatchEvent(new Event('input', { bubbles: true }));
-  $textarea.dispatchEvent(new Event('blur'));
 }
 
 // the gradio 4 ui of Forge Neo takes longer to build than the old 5s timeout,
@@ -165,11 +165,13 @@ onUiLoaded(() => {
             if (!spaceOrAlreadyWithComma.test(value)) {
                 value += ', ';
             }
-            const input_event = new Event('input');
-            $selectedTextarea.querySelector('textarea').value = value + tag;
-            $selectedTextarea.querySelector('textarea').dispatchEvent(input_event);
-            const input_event2 = new Event('blur');
-            $selectedTextarea.querySelector('textarea').dispatchEvent(input_event2);
+            // exclude and search tags are regular expressions
+            if ($selectedTextarea == $excludeTags || $selectedTextarea == $searchTags) {
+                tag = tag.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            }
+            const $textarea = $selectedTextarea.querySelector('textarea');
+            $textarea.value = value + tag;
+            $textarea.dispatchEvent(new Event('input', { bubbles: true }));
 
         }
 

@@ -40,8 +40,9 @@ ItRetTP = Tuple[
 
 class IOData:
     """ data class for input and output paths """
-    last_path_mtimes = None
+    last_state = None
     base_dir = None
+    base_dir_last = None
     output_root = None
     paths: List[List[str]] = []
     save_tags = True
@@ -51,26 +52,6 @@ class IOData:
     def error_msg(cls) -> str:
         return "Errors:<ul>" + ''.join(f'<li>{x}</li>' for x in cls.err) + \
                "</ul>"
-
-    @classmethod
-    def flip_save_tags(cls) -> callable:
-        def toggle():
-            cls.save_tags = not cls.save_tags
-        return toggle
-
-    @classmethod
-    def toggle_save_tags(cls) -> None:
-        cls.save_tags = not cls.save_tags
-
-    @classmethod
-    def update_output_dir(cls, output_dir: str) -> None:
-        """ update output directory, and set input and output paths """
-        pout = Path(output_dir)
-        if pout != cls.output_root:
-            paths = [x[0] for x in cls.paths]
-            cls.paths = []
-            cls.output_root = pout
-            cls.set_batch_io(paths)
 
     @staticmethod
     def get_bytes_hash(data) -> str:
@@ -94,9 +75,11 @@ class IOData:
         return ret
 
     @classmethod
-    def update_input_glob(cls, input_glob: str) -> None:
-        """ update input glob pattern, and set input and output paths """
+    def update(cls, input_glob: str, output_dir: str, save_tags: bool) -> None:
+        """ set the input and output paths for batch mode, from what is in
+        the ui at the moment of the interrogation """
         input_glob = input_glob.strip()
+        output_dir = output_dir.strip()
 
         paths = []
 
@@ -126,24 +109,30 @@ class IOData:
                 elif ext != '.txt' and 'db.json' not in filename:
                     print(f'{filename}: not an image extension: "{ext}"')
 
+        # without an output directory the tags go next to the images
+        output_root = Path(output_dir) if output_dir else Path(base_dir)
+
+        files = (base_dir, paths, path_mtimes)
+        state = files + (output_root, save_tags)
+
         # interrogating in a directory with no pics, still flush the cache
-        if len(path_mtimes) > 0 and cls.last_path_mtimes == path_mtimes:
+        if len(paths) > 0 and cls.last_state == state:
             print('No changed images')
             return
 
-        QData.clear(2)
-        cls.last_path_mtimes = path_mtimes
+        if cls.last_state is None or cls.last_state[:3] != files:
+            # the cached interrogations were of other files
+            QData.clear(2)
+            QData.read_json(output_root)
+        elif cls.output_root != output_root:
+            # same images, but db.json is kept in the output directory
+            QData.read_json(output_root)
 
-        if not cls.output_root:
-            cls.output_root = Path(base_dir)
-        elif cls.base_dir and cls.output_root == Path(cls.base_dir):
-            cls.output_root = Path(base_dir)
-
-        # XXX what is this basedir magic trying to achieve?
+        cls.last_state = state
+        cls.output_root = output_root
         cls.base_dir_last = Path(base_dir).parts[-1]
         cls.base_dir = base_dir
-
-        QData.read_json(cls.output_root)
+        cls.save_tags = save_tags
 
         print(f'found {len(paths)} image(s)')
         cls.set_batch_io(paths)
@@ -208,7 +197,7 @@ class QData:
     char_threshold = 0.85
     character_tags: Set[str] = set()
     tag_frac_threshold = 0.05
-    count_threshold = getattr(shared.opts, 'tagger_count_threshold', 100)
+    count_threshold = 100
 
     # read from db.json, update with what should be written to db.json:
     json_db = None
@@ -227,10 +216,29 @@ class QData:
     image_dups = defaultdict(set)
 
     @classmethod
-    def set(cls, key: str) -> Callable[[str], Tuple[str]]:
-        def setter(val) -> Tuple[str]:
-            setattr(cls, key, val)
-        return setter
+    def update_settings(
+        cls, threshold: float, char_threshold: float,
+        tag_frac_threshold: float, tag_inputs: Dict[str, str]
+    ) -> None:
+        """ take over the settings of the ui for the next interrogation.
+        Everything is rebuilt, nothing is left from an earlier one. """
+        cls.threshold = float(threshold)
+        cls.char_threshold = float(char_threshold)
+        cls.tag_frac_threshold = float(tag_frac_threshold)
+        # read here so that a change in the settings tab applies right away
+        cls.count_threshold = int(
+            getattr(shared.opts, 'tagger_count_threshold', 100))
+
+        cls.err = set()
+        cls.add_tags = []
+        cls.keep_tags = set()
+        cls.exclude_tags = []
+        cls.search_tags = {}
+        cls.replace_tags = []
+        # in this order every pair of lists is checked for conflicts once,
+        # when the second one of the pair is filled
+        for key in ('add', 'keep', 'exclude', 'search', 'replace'):
+            getattr(cls, 'update_' + key)(tag_inputs.get(key, '').strip())
 
     @classmethod
     def clear(cls, mode: int) -> None:
@@ -387,7 +395,7 @@ class QData:
     def read_json(cls, outdir) -> None:
         """ read db.json if it exists, validate it, and update cls """
         cls.json_db = None
-        if getattr(shared.opts, 'tagger_auto_serde_json', True):
+        if getattr(shared.opts, 'tagger_auto_serde_json', False):
             cls.json_db = outdir.joinpath('db.json')
             if cls.json_db.is_file():
                 print(f'Reading {cls.json_db}')

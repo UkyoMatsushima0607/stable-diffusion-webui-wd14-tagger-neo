@@ -56,8 +56,9 @@ def on_ui_settings():
     shared.opts.add_option(
         key='tagger_auto_serde_json',
         info=shared.OptionInfo(
-            True,
-            label='Auto load and save JSON database',
+            False,
+            label='Auto load and save JSON database (db.json in the output '
+                  'directory of a batch)',
             section=section,
         ),
     )

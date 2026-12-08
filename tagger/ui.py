@@ -1,19 +1,17 @@
 """ This module contains the ui for the tagger tab. """
 from typing import Dict, Tuple, List, Optional
-import gradio as gr
+import json
 import re
-from PIL import Image
-
 from html import escape as html_esc
+
+import gradio as gr
+from PIL import Image
 
 from modules import ui  # pylint: disable=import-error
 from modules.ui_components import ToolButton  # pylint: disable=import-error
 from modules import infotext_utils as parameters_copypaste  # pylint: disable=import-error # noqa
+from modules.call_queue import wrap_gradio_gpu_call  # pylint: disable=import-error # noqa
 
-try:
-    from modules.call_queue import wrap_gradio_gpu_call
-except ImportError:
-    from webui import wrap_gradio_gpu_call  # pylint: disable=import-error
 from tagger import utils  # pylint: disable=import-error
 from tagger.interrogator import Interrogator as It  # pylint: disable=E0401
 from tagger.uiset import IOData, QData  # pylint: disable=import-error
@@ -28,13 +26,18 @@ COMMON_OUTPUT = Tuple[
     Optional[Dict[str, float]],  # excluded tag confidences
     str,               # error message
 ]
+N_OUTPUTS = 7
+
+# characters that have a meaning in the regular expressions of the exclude
+# and search tags (the same set as in javascript/tagger.js)
+re_rex_special = re.compile(r'([.*+?^${}()|\[\]\\])')
 
 
-def gpu_call(func, n_outputs: int):
+def gpu_call(func):
     """ wrap_gradio_gpu_call, with on error as many outputs as the event has:
     everything is left as it was and the message goes to the last (info) """
     return wrap_gradio_gpu_call(
-        func, extra_outputs=[gr.update()] * (n_outputs - 1))
+        func, extra_outputs=[gr.update()] * (N_OUTPUTS - 1))
 
 
 def unload_interrogators() -> Tuple[str]:
@@ -48,28 +51,40 @@ def unload_interrogators() -> Tuple[str]:
     return (f'{unloaded_models} model(s) unloaded',)
 
 
-def on_interrogate(
-    input_glob: str, output_dir: str, name: str, filt: str, *args
-) -> COMMON_OUTPUT:
-    # input glob should always be rechecked for new files
-    IOData.update_input_glob(input_glob)
-    if output_dir != It.input["output_dir"]:
-        IOData.update_output_dir(output_dir)
-        It.input["output_dir"] = output_dir
+def apply_settings(
+    threshold: float, char_threshold: float, tag_frac_threshold: float,
+    cumulative: bool, unload_after: bool, *tag_inputs
+) -> None:
+    """ Everything that determines the result is handed over with each
+    interrogation, the server keeps no copy that could differ from what is
+    on screen (after a page reload or loading a preset, for example). """
+    It.input["cumulative"] = bool(cumulative)
+    It.input["unload_after"] = bool(unload_after)
+    QData.update_settings(
+        threshold, char_threshold, tag_frac_threshold,
+        dict(zip(TAG_INPUTS, (x or '' for x in tag_inputs)))
+    )
 
+
+def find_interrogator(name: str) -> Optional[It]:
+    return next((i for i in utils.interrogators.values() if i.name == name),
+                None)
+
+
+def on_interrogate(
+    input_glob: str, output_dir: str, save_tags: bool, name: str, filt: str,
+    *settings
+) -> COMMON_OUTPUT:
+    apply_settings(*settings)
+
+    # input glob should always be rechecked for new files
+    IOData.update(input_glob or '', output_dir or '', bool(save_tags))
     if len(IOData.err) > 0:
         return (None,) * 6 + (IOData.error_msg(),)
 
-    for i, val in enumerate(args):
-        part = TAG_INPUTS[i]
-        if val != It.input[part]:
-            getattr(QData, "update_" + part)(val)
-            It.input[part] = val
-
-    interrogator: It = next((i for i in utils.interrogators.values() if
-                             i.name == name), None)
+    interrogator = find_interrogator(name)
     if interrogator is None:
-        return (None,) * 6 + (f"'{name}': invalid interrogator",)
+        return (None,) * 6 + (f"'{html_esc(str(name))}': invalid interrogator",)
 
     interrogator.batch_interrogate()
     return search_filter(filt)
@@ -79,79 +94,93 @@ def on_gallery() -> List:
     return QData.get_image_dups()
 
 
-def on_interrogate_image_submit(
-    image: Image, name: str, filt: str, *args
+def on_interrogate_image(
+    image: Image, name: str, filt: str, *settings
 ) -> COMMON_OUTPUT:
-    for i, val in enumerate(args):
-        part = TAG_INPUTS[i]
-        if val != It.input[part]:
-            getattr(QData, "update_" + part)(val)
-            It.input[part] = val
+    apply_settings(*settings)
 
     if image is None:
         return (None,) * 6 + ('No image selected',)
-    interrogator: It = next((i for i in utils.interrogators.values() if
-                             i.name == name), None)
+
+    interrogator = find_interrogator(name)
     if interrogator is None:
-        return (None,) * 6 + (f"'{name}': invalid interrogator",)
+        return (None,) * 6 + (f"'{html_esc(str(name))}': invalid interrogator",)
 
     interrogator.interrogate_image(image)
     return search_filter(filt)
 
 
-def move_selection_to_input(
-    filt: str, field: str
-) -> Tuple[Optional[str], Optional[str], str]:
-    """ moves the selected to the input field """
-    if It.output is None:
-        return (None, None, '')
-    tags = It.output[1]
-    got = It.input[field]
-    existing = set(got.split(', '))
-    if filt:
-        re_part = re.compile('(' + re.sub(', ?', '|', filt) + ')')
-        tags = {k: v for k, v in tags.items() if re_part.search(k) and
-                k not in existing}
-        print("Tags remaining: ", tags)
-
-    if len(tags) == 0:
-        return ('', None, '')
-
-    if got != '':
-        got = got + ', '
-
-    (data, info) = It.set(field)(got + ', '.join(tags.keys()))
-    return ('', data, info)
+def filter_parts(filt: str) -> List[str]:
+    """ the search field holds plain strings, not regular expressions """
+    return [x.strip().lower() for x in (filt or '').split(',') if x.strip()]
 
 
-def move_selection_to_keep(
-    tag_search_filter: str
-) -> Tuple[Optional[str], Optional[str], str]:
-    return move_selection_to_input(tag_search_filter, "keep")
+def visible(tags: Dict[str, float], parts: List[str]) -> Dict[str, float]:
+    if not parts:
+        return tags
+    return {k: v for k, v in tags.items()
+            if any(part in k.lower() for part in parts)}
 
 
-def move_selection_to_exclude(
-    tag_search_filter: str
-) -> Tuple[Optional[str], Optional[str], str]:
-    return move_selection_to_input(tag_search_filter, "exclude")
+def tag_link(tag: str, is_included: bool) -> str:
+    # json for a valid javascript string, whatever is in the tag (quotes in
+    # character names), then escaped to sit in the html attribute
+    arg = html_esc(json.dumps(tag))
+    included = 'true' if is_included else 'false'
+    return f'<a href="javascript:tag_clicked({arg},{included})">' \
+           f'{html_esc(tag)}</a>'
 
 
 def search_filter(filt: str) -> COMMON_OUTPUT:
     """ filters the tags and lost tags for the search field """
+    if It.output is None:
+        # nothing was interrogated yet
+        return (gr.update(),) * N_OUTPUTS
+
     ratings, tags, lost, info = It.output
     if ratings is None:
         return (None,) * 6 + (info,)
-    if filt:
-        re_part = re.compile('(' + re.sub(', ?', '|', filt) + ')')
-        tags = {k: v for k, v in tags.items() if re_part.search(k)}
-        lost = {k: v for k, v in lost.items() if re_part.search(k)}
 
-    h_tags = ', '.join(f'<a href="javascript:tag_clicked(\'{html_esc(k)}\','
-                       f'true)">{k}</a>' for k in tags.keys())
-    h_lost = ', '.join(f'<a href="javascript:tag_clicked(\'{html_esc(k)}\','
-                       f'false)">{k}</a>' for k in lost.keys())
+    parts = filter_parts(filt)
+    tags = visible(tags, parts)
+    lost = visible(lost, parts)
+
+    h_tags = ', '.join(tag_link(k, True) for k in tags.keys())
+    h_lost = ', '.join(tag_link(k, False) for k in lost.keys())
 
     return (', '.join(tags.keys()), h_tags, h_lost, ratings, tags, lost, info)
+
+
+def move_selection(filt: str, current: str, is_rex: bool) -> Tuple[str, str]:
+    """ adds the visible tags to an input field, and clears the search """
+    current = current or ''
+    if It.output is None or It.output[1] is None:
+        return (gr.update(), gr.update())
+
+    existing = {x.strip() for x in current.split(',')}
+    new = []
+    for tag in visible(It.output[1], filter_parts(filt)).keys():
+        if is_rex:
+            # exclude tags are regular expressions
+            tag = re_rex_special.sub(r'\\\1', tag)
+        if tag not in existing:
+            new.append(tag)
+
+    if len(new) == 0:
+        return ('', gr.update())
+
+    if current.strip() != '':
+        new.insert(0, current.strip().rstrip(',').rstrip())
+
+    return ('', ', '.join(new))
+
+
+def move_selection_to_keep(filt: str, current: str) -> Tuple[str, str]:
+    return move_selection(filt, current, False)
+
+
+def move_selection_to_exclude(filt: str, current: str) -> Tuple[str, str]:
+    return move_selection(filt, current, True)
 
 
 def on_ui_tabs():
@@ -187,7 +216,7 @@ def on_ui_tabs():
                         )
                         output_dir = utils.preset.component(
                             gr.Textbox,
-                            value=It.input["output_dir"],
+                            value='',
                             label='Output directory',
                             placeholder='Leave blank to save images '
                                         'to the same path.'
@@ -356,15 +385,17 @@ def on_ui_tabs():
 
                         with gr.Row():
                             # bind_buttons() was removed in Forge Neo
-                            for tab, button in parameters_copypaste                                    .create_buttons(["txt2img", "img2img"])                                    .items():
-                                parameters_copypaste                                    .register_paste_params_button(
-                                        parameters_copypaste.ParamBinding(
-                                            paste_button=button,
-                                            tabname=tab,
-                                            source_text_component=tags,
-                                            source_image_component=None,
-                                        )
+                            buttons = parameters_copypaste.create_buttons(
+                                ["txt2img", "img2img"])
+                            for tab, button in buttons.items():
+                                parameters_copypaste.register_paste_params_button(  # noqa: E501
+                                    parameters_copypaste.ParamBinding(
+                                        paste_button=button,
+                                        tabname=tab,
+                                        source_text_component=tags,
+                                        source_image_component=None,
                                     )
+                                )
                         # clickable tags to populate excluded tags
                         html_tags = gr.HTML(
                             label='Tags',
@@ -400,12 +431,6 @@ def on_ui_tabs():
                         )
 
         # register events
-        # Checkboxes
-        cumulative.input(fn=It.flip('cumulative'), inputs=[], outputs=[])
-        unload_after.input(fn=It.flip('unload_after'), inputs=[], outputs=[])
-
-        save_tags.input(fn=IOData.flip_save_tags(), inputs=[], outputs=[])
-
         # Preset and unload buttons
         selected_preset.change(fn=utils.preset.apply, inputs=[selected_preset],
                                outputs=[*utils.preset.components, info])
@@ -415,66 +440,48 @@ def on_ui_tabs():
 
         unload_all_models.click(fn=unload_interrogators, outputs=[info])
 
-        # Sliders
-        threshold.input(fn=QData.set("threshold"), inputs=[threshold],
-                        outputs=[])
-        threshold.release(fn=QData.set("threshold"), inputs=[threshold],
-                          outputs=[])
-
-        char_threshold.input(fn=QData.set("char_threshold"),
-                             inputs=[char_threshold], outputs=[])
-        char_threshold.release(fn=QData.set("char_threshold"),
-                               inputs=[char_threshold], outputs=[])
-
-        tag_frac_threshold.input(fn=QData.set("tag_frac_threshold"),
-                                 inputs=[tag_frac_threshold], outputs=[])
-        tag_frac_threshold.release(fn=QData.set("tag_frac_threshold"),
-                                   inputs=[tag_frac_threshold], outputs=[])
-
-        # Input textboxes (blur == lose focus)
-        for tag in TAG_INPUTS:
-            tag_input[tag].blur(fn=gpu_call(It.set(tag), 2),
-                                inputs=[tag_input[tag]],
-                                outputs=[tag_input[tag], info])
-
-        input_glob.blur(fn=gpu_call(It.set("input_glob"), 2),
-                        inputs=[input_glob], outputs=[input_glob, info])
-        output_dir.blur(fn=gpu_call(It.set("output_dir"), 2),
-                        inputs=[output_dir], outputs=[output_dir, info])
-
         tab_gallery.select(fn=on_gallery, inputs=[], outputs=[gallery])
 
         common_output = [tags, html_tags, discarded_tags, rating_confidences,
                          tag_confidences, excluded_tag_confidences, info]
 
+        # The next three only rearrange the last result, so they do not wait
+        # in the queue behind an image that is being generated.
+
         # search input textbox
         for fun in [tag_search_selection.change, tag_search_selection.submit]:
-            fun(fn=gpu_call(search_filter, 7),
-                inputs=[tag_search_selection], outputs=common_output)
+            fun(fn=search_filter, inputs=[tag_search_selection],
+                outputs=common_output, show_progress='hidden')
 
         # buttons to move tags (right)
         mv_selection_to_keep.click(
-            fn=gpu_call(move_selection_to_keep, 3),
-            inputs=[tag_search_selection],
-            outputs=[tag_search_selection, tag_input["keep"], info])
+            fn=move_selection_to_keep,
+            inputs=[tag_search_selection, tag_input["keep"]],
+            outputs=[tag_search_selection, tag_input["keep"]],
+            show_progress='hidden')
 
         mv_selection_to_exclude.click(
-            fn=gpu_call(move_selection_to_exclude, 3),
-            inputs=[tag_search_selection],
-            outputs=[tag_search_selection, tag_input["exclude"], info])
+            fn=move_selection_to_exclude,
+            inputs=[tag_search_selection, tag_input["exclude"]],
+            outputs=[tag_search_selection, tag_input["exclude"]],
+            show_progress='hidden')
 
-        common_input = [interrogator, tag_search_selection] + \
-                       [tag_input[tag] for tag in TAG_INPUTS]
+        # interrogation events; the order of settings is that of the
+        # arguments of apply_settings()
+        settings = [threshold, char_threshold, tag_frac_threshold,
+                    cumulative, unload_after] + \
+                   [tag_input[tag] for tag in TAG_INPUTS]
+        common_input = [interrogator, tag_search_selection] + settings
 
-        # interrogation events
         # gradio 4 fires upload once for a new image, so the old "change
         # fires twice" workaround is not needed anymore
         for fun in [image_submit.click, image.upload]:
-            fun(fn=gpu_call(on_interrogate_image_submit, 7),
+            fun(fn=gpu_call(on_interrogate_image),
                 inputs=[image] + common_input, outputs=common_output)
 
-        batch_submit.click(fn=gpu_call(on_interrogate, 7),
-                           inputs=[input_glob, output_dir] + common_input,
+        batch_submit.click(fn=gpu_call(on_interrogate),
+                           inputs=[input_glob, output_dir, save_tags] +
+                           common_input,
                            outputs=common_output)
 
     return [(tagger_interface, "Tagger", "tagger")]
