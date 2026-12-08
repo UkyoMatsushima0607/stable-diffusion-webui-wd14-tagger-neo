@@ -96,7 +96,7 @@
 | ML-Danbooru Caformer dec-5-97527 | `mld-caformer.dec-5-97527` | [deepghs](https://huggingface.co/deepghs/ml-danbooru-onnx) |
 | ML-Danbooru TResNet-D 6-30000 | `mld-tresnetd.6-30000` | [deepghs](https://huggingface.co/deepghs/ml-danbooru-onnx) |
 
-ダウンロードしたモデルは HuggingFace のキャッシュフォルダに保存されます。環境変数 `HF_HOME` か `HUGGINGFACE_HUB_CACHE` が設定されていればその場所、なければ WebUI の `models/interrogators` です。設定で変更できます。
+ダウンロードしたモデルは HuggingFace のキャッシュフォルダに保存されます。環境変数 `HF_HOME` を自分で設定していない限り、Forge Neo はこれを WebUI の `models/diffusers` にします。設定で変更できます。
 
 ### ローカルモデル
 
@@ -123,7 +123,23 @@ venv\Scripts\python.exe -m pip uninstall -y onnxruntime
 venv\Scripts\python.exe -m pip install onnxruntime-gpu
 ```
 
-お使いの Python と CUDA のバージョンに合う `onnxruntime-gpu` が必要で、提供されているかどうかは環境によります。モデルを読み込むと、コンソールに実行先が `(CUDA)` または `(CPU)` と表示されます。元に戻すには `onnxruntime-gpu` を削除して `onnxruntime` を入れ直します。
+モデルを読み込むと、コンソールに実行先が `(CUDA)` または `(CPU)` と表示されます。元に戻すには `onnxruntime-gpu` を削除して `onnxruntime` を入れ直します。
+
+`onnxruntime-gpu` には CUDA と cuDNN が含まれておらず、PyTorch に同梱されているものを使います。そのため、WebUI の PyTorch と同じ CUDA 向けにビルドされたバージョンが必要です。`onnxruntime-gpu` 1.32 は CUDA 13 と cuDNN 9 向けで、PyTorch `cu130` の同梱物と一致します。合わない場合は、コンソールにその旨を表示して CPU で動きます。
+
+`onnxruntime-gpu` 1.32.0、PyTorch 2.14 `cu130`、RTX 4090 での実測値です（1枚あたり、画像の読み込み時間を除く）。
+
+| モデル | CPU | GPU | 読み込み中のビデオメモリ |
+| --- | --- | --- | --- |
+| WD EVA02 Large v3 | 0.83 秒 | 0.026 秒 | 約 2.1 GB |
+| WD14 MOAT v2 | 0.33 秒 | 0.02 秒 | 約 1 GB |
+
+信頼度は CPU と GPU でわずかに異なります（この計測では 0.004 未満）。しきい値ちょうど付近のタグは結果が変わることがあります。
+
+注意点:
+
+- 読み込んだモデルは *Unload all interrogate models* を押すまでビデオメモリを保持し、WebUI がチェックポイントを読み込むときの計算には入りません。ビデオメモリに余裕がない場合は *Unload model after running* にチェックを入れてください。
+- `onnxruntime` と `onnxruntime-gpu` はどちらか一方だけを入れてください。他のパッケージ（insightface など）が `onnxruntime` に依存しているため、`pip` がそれを不足として報告したり、後でそうしたパッケージを入れたときに `onnxruntime-gpu` と並べて入れてしまうことがあります。その場合は両方を削除してから `onnxruntime-gpu` を入れ直してください。
 
 `--additional-device-ids gpu:1` で別の GPU を選べます。`--additional-device-ids cpu:0` を付けると常に CPU で動かします。
 

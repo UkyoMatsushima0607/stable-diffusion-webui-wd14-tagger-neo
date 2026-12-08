@@ -96,7 +96,7 @@ Under *Settings* -> *Tagger*:
 | ML-Danbooru Caformer dec-5-97527 | `mld-caformer.dec-5-97527` | [deepghs](https://huggingface.co/deepghs/ml-danbooru-onnx) |
 | ML-Danbooru TResNet-D 6-30000 | `mld-tresnetd.6-30000` | [deepghs](https://huggingface.co/deepghs/ml-danbooru-onnx) |
 
-Downloaded models are kept in the HuggingFace cache directory. That is `HF_HOME` or `HUGGINGFACE_HUB_CACHE` if one of these environment variables is set, otherwise `models/interrogators` of the WebUI. You can change it in the settings.
+Downloaded models are kept in the HuggingFace cache directory. Forge Neo sets that to `models/diffusers` of the WebUI, unless you set the `HF_HOME` environment variable yourself. You can change it in the settings.
 
 ### Local models
 
@@ -123,7 +123,23 @@ venv\Scripts\python.exe -m pip uninstall -y onnxruntime
 venv\Scripts\python.exe -m pip install onnxruntime-gpu
 ```
 
-This needs an `onnxruntime-gpu` build that matches your Python and CUDA versions; whether there is one depends on your setup. When a model is loaded the console tells where it runs, `(CUDA)` or `(CPU)`. To go back, uninstall `onnxruntime-gpu` and install `onnxruntime`.
+When a model is loaded the console tells where it runs, `(CUDA)` or `(CPU)`. To go back, uninstall `onnxruntime-gpu` and install `onnxruntime`.
+
+`onnxruntime-gpu` does not come with CUDA and cuDNN; it uses the ones of PyTorch, so its version has to be built for the same CUDA as the PyTorch of the WebUI. `onnxruntime-gpu` 1.32 is built for CUDA 13 and cuDNN 9, which is what PyTorch `cu130` has. If they do not match, the tagger says so in the console and runs on the CPU.
+
+Measured with `onnxruntime-gpu` 1.32.0, PyTorch 2.14 `cu130` and an RTX 4090, per image and without loading the image:
+
+| Model | CPU | GPU | Video memory while loaded |
+| --- | --- | --- | --- |
+| WD EVA02 Large v3 | 0.83 s | 0.026 s | about 2.1 GB |
+| WD14 MOAT v2 | 0.33 s | 0.02 s | about 1 GB |
+
+The confidences differ slightly between CPU and GPU (less than 0.004 in this test), so a tag right at the threshold can come out differently.
+
+Things to know:
+
+- A loaded model keeps its video memory until you press *Unload all interrogate models*, and the WebUI does not count it when it loads a checkpoint. Tick *Unload model after running* if you are short of video memory.
+- Have only one of `onnxruntime` and `onnxruntime-gpu` installed. Other packages (insightface, for one) depend on `onnxruntime`, so `pip` may report that as missing, or install it next to `onnxruntime-gpu` when you install such a package later. In that case uninstall both and install `onnxruntime-gpu` again.
 
 `--additional-device-ids gpu:1` selects another GPU, and `--additional-device-ids cpu:0` keeps the tagger on the CPU.
 

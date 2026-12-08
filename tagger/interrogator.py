@@ -1,5 +1,6 @@
 """ Interrogator class and subclasses for tagger """
 import os
+import sys
 import json
 from re import match as re_match
 from typing import Tuple, List, Dict, Set, Optional
@@ -44,7 +45,12 @@ def get_onnxrt_providers(ort) -> List:
     providers = []
     if not use_cpu and 'CUDAExecutionProvider' in \
             ort.get_available_providers():
-        providers.append(('CUDAExecutionProvider', {'device_id': gpu_id}))
+        if gpu_id == 0:
+            # the default; with options onnxruntime logs a warning about
+            # plugin devices on every load
+            providers.append('CUDAExecutionProvider')
+        else:
+            providers.append(('CUDAExecutionProvider', {'device_id': gpu_id}))
     providers.append('CPUExecutionProvider')
     return providers
 
@@ -52,9 +58,28 @@ def get_onnxrt_providers(ort) -> List:
 def create_session(model_path: str):
     """ load an onnx model, returns the session and the device it runs on """
     import onnxruntime as ort
-    session = ort.InferenceSession(model_path,
-                                   providers=get_onnxrt_providers(ort))
-    return session, session.get_providers()[0].replace('ExecutionProvider', '')
+    providers = get_onnxrt_providers(ort)
+
+    if providers[0] != 'CPUExecutionProvider' and \
+            hasattr(ort, 'preload_dlls') and 'torch' not in sys.modules:
+        # onnxruntime-gpu does not ship CUDA and cuDNN: this finds the ones
+        # of the nvidia wheels. In the webui torch is imported and has
+        # loaded its own already, which onnxruntime then uses.
+        try:
+            ort.preload_dlls()
+        except Exception as err:  # pylint: disable=broad-except
+            print(f'WD14 tagger: could not preload the CUDA dlls: {err}')
+
+    session = ort.InferenceSession(model_path, providers=providers)
+    device = session.get_providers()[0].replace('ExecutionProvider', '')
+
+    if providers[0] != 'CPUExecutionProvider' and device == 'CPU':
+        # onnxruntime falls back by itself, with the reason in the log above
+        print('WD14 tagger: the CUDA provider of onnxruntime could not be '
+              'used, running on the CPU instead. onnxruntime-gpu needs the '
+              'CUDA and cuDNN versions it was built for.')
+
+    return session, device
 
 
 class Interrogator:
