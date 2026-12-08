@@ -1,63 +1,200 @@
-Tagger for [Automatic1111's WebUI](https://github.com/AUTOMATIC1111/stable-diffusion-webui)
----
-Interrogate booru style tags for single or multiple image files using various models, such as DeepDanbooru.
+# WD14 Tagger for Stable Diffusion WebUI Forge Neo
 
-[한국어를 사용하시나요? 여기에 한국어 설명서가 있습니다!](README.ko.md)
+Interrogate booru style tags from a single image or a whole directory of images, inside [Stable Diffusion WebUI Forge - Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo).
 
-## Disclaimer
-I didn't make any models, and most of the code was heavily borrowed from the [DeepDanbooru](https://github.com/KichangKim/DeepDanbooru) and MrSmillingWolf's tagger.
+[日本語版 README はこちら](README_ja.md) | [README of the original extension](original_readme.md)
+
+This is a fork of [picobyte/stable-diffusion-webui-wd14-tagger](https://github.com/picobyte/stable-diffusion-webui-wd14-tagger), which no longer loads on Forge Neo. It was made to work there and then cleaned up; see [Differences from the original](#differences-from-the-original) for what changed. It is developed and tested on Forge Neo only (neo 2.33.1, Python 3.13). It is not meant for Automatic1111's WebUI or the original Forge: use the original extension there.
 
 ## Installation
-1. *Extensions* -> *Install from URL* -> Enter URL of this repository -> Press *Install* button
-   - or clone this repository under `extensions/`
-      ```sh
-      $ git clone https://github.com/picobyte/stable-diffusion-webui-wd14-tagger.git extensions/tagger
-      ```
 
-1. *(optional)* Add interrogate model
-   - #### [*Waifu Diffusion 1.4 Tagger by MrSmilingWolf*](docs/what-is-wd14-tagger.md)
-      Downloads automatically from the [HuggingFace repository](https://huggingface.co/SmilingWolf/wd-v1-4-vit-tagger) the first time you run it.
+1. In the WebUI open *Extensions* -> *Install from URL*, enter the URL of this repository and press *Install*.
+   ```
+   https://github.com/UkyoMatsushima0607/stable-diffusion-webui-wd14-tagger-neo
+   ```
+   Or clone it into the `extensions` folder yourself:
+   ```sh
+   git clone https://github.com/UkyoMatsushima0607/stable-diffusion-webui-wd14-tagger-neo.git extensions/stable-diffusion-webui-wd14-tagger-neo
+   ```
+2. Restart the WebUI completely. A *Tagger* tab appears.
 
-   - #### *DeepDanbooru*
-      1. Various model files can be found below.
-         - [DeepDanbooru models](https://github.com/KichangKim/DeepDanbooru/releases)
-         - [e621 model by 🐾Zack🐾#1984](https://discord.gg/BDFpq9Yb7K)
-            *(link contains NSFW contents!)*
+If the original extension is installed, remove it first. Both use the same module names, so they cannot be installed side by side.
 
-      1. Move the project folder containing the model and config to `models/deepdanbooru`
+The models are not included. A model is downloaded from HuggingFace the first time you interrogate with it; the large ones are over 1 GB.
 
-      1. The file structure should look like:
-         ```
-         models/
-         └╴deepdanbooru/
-           ├╴deepdanbooru-v3-20211112-sgd-e28/
-           │ ├╴project.json
-           │ └╴...
-           │
-           ├╴deepdanbooru-v4-20200814-sgd-e30/
-           │ ├╴project.json
-           │ └╴...
-           │
-           ├╴e621-v3-20221117-sgd-e32/
-           │ ├╴project.json
-           │ └╴...
-           │
-           ...
-         ```
+## Usage
 
-1. Start or restart the WebUI.
-   - or you can press refresh button after *Interrogator* dropdown box.
-   - "You must close stable diffusion completely after installation and re-run it!"
+### Single image
 
+Drop an image on *Source* in the *Single process* tab. It is interrogated right away, and again when you press *Interrogate image* after changing a setting. A repeated interrogation of the same image does not run the model again.
 
-## Model comparison
-[Model comparison](docs/model-comparison.md)
+The result is shown on the right:
 
-## Screenshot
-![Screenshot](docs/screenshot.png)
+- **Tags**: the tags as text, with a copy button. You can edit the text; *Send to txt2img* and *Send to img2img* send what is in this box.
+- Below it, the same tags as links, and the rating and tag confidences.
+- **Excluded tags**: the tags that were left out, with their confidences.
 
-Artwork made by [hecattaart](https://vk.com/hecattaart?w=wall-89063929_3767)
+Click a tag link to add it to *Keep tag* (from the included tags) or to *Exclude tag* (from the excluded tags). In the confidence lists, click a name to add it to *Keep tag* and its percentage to add it to *Exclude tag*.
 
-## Copyright
+### A directory of images
 
-Public domain, except borrowed parts (e.g. `dbimutils.py`)
+In the *Batch from directory* tab, enter the directory and press *Interrogate*. To recurse into subdirectories use a glob pattern such as `D:\images\**\*`.
+
+With *Save to tags files* ticked, a `.txt` file with the tags is written for every image, next to the image or under *Output directory* if you fill that in. The shown result is the average over all images. Images that look like duplicates are listed in the *Gallery* tab.
+
+### Settings on the tab
+
+Every setting is read when you press an *Interrogate* button, so what you see on screen is what is used.
+
+| Setting | What it does |
+| --- | --- |
+| Interrogator | The model. The list is ordered best first; local models come last. |
+| Weight threshold | A tag needs at least this confidence. |
+| Character tag threshold | The same for tags that name a character, which need more confidence to be right. At `1` no character tags are returned. Only the WD models know which tags are characters. |
+| Min tag fraction in batch and interrogations | With several images or combined interrogations: the part of them in which a tag must pass the threshold. |
+| Combine interrogations | Add the next interrogation to the result instead of replacing it, to combine models or images. |
+| Unload model after running | Free the memory of the model after each interrogation. |
+| Additional tags | Always added, in front. |
+| Keep tag | Tags that are included whatever their confidence. Plain text. |
+| Exclude tag | Tags that are never included. Regular expressions, matched against the whole tag, ignoring case. |
+| Search tag / Replace tag | Rename tags: the n-th search expression is replaced by the n-th replace tag. The search tags are regular expressions like the exclude tags. |
+| Multi string search | Only show the tags that contain one of these strings. *Move visible tags to ...* adds the shown tags to the keep or exclude tags. |
+| Preset | Save all of the above under a name, and load it again. |
+
+### Settings in the *Settings* tab
+
+Under *Settings* -> *Tagger*:
+
+| Setting | Default |
+| --- | --- |
+| Tag file output format. `[name]`, `[extension]`, `[hash:<algorithm>]` and `[output_extension]` are replaced. | `[name].[output_extension]` |
+| Maximum number of tags to be shown in the UI | 100 |
+| Glob recursively with input directory pattern | on |
+| Auto load and save JSON database: keeps the confidences of a batch in a `db.json` in its output directory, so that a later run does not need the model again | off |
+| Store images in database | off |
+| Write weights to tags files | off |
+| Console log tag counts per file, no progress bar | off |
+| Use spaces instead of underscore | on |
+| Underscore replacement excludes (the kaomoji such as `^_^`) | |
+| Escape brackets | off |
+| HuggingFace cache directory | see below |
+
+## Models
+
+| Name in the UI | Name in the API | Source |
+| --- | --- | --- |
+| WD EVA02 Large v3 (default) | `wd-eva02-large-tagger-v3` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-eva02-large-tagger-v3) |
+| WD ViT Large v3 | `wd-vit-large-tagger-v3` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-vit-large-tagger-v3) |
+| WD SwinV2 v3 | `wd-swinv2-tagger-v3` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-swinv2-tagger-v3) |
+| WD ConvNeXT v3 | `wd-convnext-tagger-v3` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-convnext-tagger-v3) |
+| WD ViT v3 | `wd-vit-tagger-v3` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-vit-tagger-v3) |
+| WD14 MOAT v2 | `wd-v1-4-moat-tagger-v2` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-v1-4-moat-tagger-v2) |
+| WD14 SwinV2 v2 | `wd-v1-4-swinv2-tagger-v2` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-v1-4-swinv2-tagger-v2) |
+| WD14 ConvNeXTV2 v2 | `wd-v1-4-convnextv2-tagger-v2` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-v1-4-convnextv2-tagger-v2) |
+| WD14 ConvNeXT v2 | `wd-v1-4-convnext-tagger-v2` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-v1-4-convnext-tagger-v2) |
+| WD14 ViT v2 | `wd-v1-4-vit-tagger-v2` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-v1-4-vit-tagger-v2) |
+| ML-Danbooru Caformer dec-5-97527 | `mld-caformer.dec-5-97527` | [deepghs](https://huggingface.co/deepghs/ml-danbooru-onnx) |
+| ML-Danbooru TResNet-D 6-30000 | `mld-tresnetd.6-30000` | [deepghs](https://huggingface.co/deepghs/ml-danbooru-onnx) |
+
+Downloaded models are kept in the HuggingFace cache directory. That is `HF_HOME` or `HUGGINGFACE_HUB_CACHE` if one of these environment variables is set, otherwise `models/interrogators` of the WebUI. You can change it in the settings.
+
+### Local models
+
+To use a model without downloading, or one that is not in the list, make a folder for it in `models/TaggerOnnx` with exactly one `.onnx` file and its `selected_tags.csv`:
+
+```
+models/
+└╴TaggerOnnx/
+  └╴my-tagger/
+    ├╴model.onnx
+    └╴selected_tags.csv
+```
+
+The folder name becomes the name of the model. It has to be a model in the format of the WD taggers. A folder named like one of the API names above, e.g. `wd-vit-tagger-v3`, replaces the download of that model. Use `--onnxtagger-path` to keep these folders somewhere else. Press the refresh button next to *Interrogator* after adding one.
+
+## Running on the GPU
+
+The tagger runs on the CPU unless a GPU build of onnxruntime is installed, and the installer only installs the CPU build. On the CPU a single image takes a moment; for large batches the GPU is worth it.
+
+To switch, close the WebUI and replace the package in the Python environment of the WebUI:
+
+```sh
+venv\Scripts\python.exe -m pip uninstall -y onnxruntime
+venv\Scripts\python.exe -m pip install onnxruntime-gpu
+```
+
+This needs an `onnxruntime-gpu` build that matches your Python and CUDA versions; whether there is one depends on your setup. When a model is loaded the console tells where it runs, `(CUDA)` or `(CPU)`. To go back, uninstall `onnxruntime-gpu` and install `onnxruntime`.
+
+`--additional-device-ids gpu:1` selects another GPU, and `--additional-device-ids cpu:0` keeps the tagger on the CPU.
+
+## API
+
+Start the WebUI with `--api`. With `--api-auth` the same credentials are required here.
+
+| Endpoint | |
+| --- | --- |
+| `GET /tagger/v1/interrogators` | The names of the models. |
+| `POST /tagger/v1/interrogate` | Interrogate one image. |
+| `POST /tagger/v1/unload-interrogators` | Free the memory of all loaded models. |
+
+The request of `interrogate`:
+
+```json
+{
+  "image": "<the image file, base64 encoded>",
+  "model": "wd-vit-tagger-v3",
+  "threshold": 0.35,
+  "character_threshold": 0.85
+}
+```
+
+`threshold` is `0` when left out, which returns every tag. `character_threshold` is the same as `threshold` when left out. The response has the confidences of the tags above the thresholds, and of all ratings:
+
+```json
+{
+  "caption": {
+    "tag": {"1girl": 0.99, "solo": 0.97},
+    "rating": {"general": 0.92, "sensitive": 0.07, "questionable": 0.0, "explicit": 0.0}
+  }
+}
+```
+
+The tags of the API are as the model names them (`long_hair`): the settings of the tab, such as replacing underscores or the keep and exclude tags, are not applied.
+
+## Differences from the original
+
+Changed to make it work on Forge Neo:
+
+- Everything that Forge Neo, Gradio 4 and Pydantic 2 removed or renamed.
+- An uploaded image is interrogated once, not twice.
+- Clicking a tag works again, also for tags with quotes or brackets in them.
+
+Removed:
+
+- **DeepDanbooru models** and everything that needed TensorFlow, including the *huge batch query* mode and the `--deepdanbooru-projects-path` option. The tagger only runs ONNX models now, and no longer installs TensorFlow.
+- **The queue of the API** (`queue` and `name_in_queue`). An interrogation is one request with one response.
+- The WD14 v1 models.
+
+Changed in behavior:
+
+- The names of the models in the API are the names of their HuggingFace repositories. `wd14-vit.v2` for example became `wd-v1-4-vit-tagger-v2`.
+- The default model is WD EVA02 Large v3, not the last one in the list.
+- Character tags have their own threshold.
+- The settings of the tab are read at the moment you interrogate. In the original each field was sent to the server when you left it, which could get out of step with the screen and had to wait for a running image generation.
+- *Multi string search* searches for the plain strings you type, not for regular expressions.
+- The JSON database (`db.json`) is off by default.
+- Any folder in `models/TaggerOnnx` is accepted as a local model.
+
+Added:
+
+- The WD v3 models.
+- The *Tags* box with a copy button.
+- `character_threshold` in the API.
+
+## Credits
+
+- [toriato](https://github.com/toriato/stable-diffusion-webui-wd14-tagger) wrote the original extension, and [picobyte](https://github.com/picobyte/stable-diffusion-webui-wd14-tagger) maintained the fork this one is based on.
+- [SmilingWolf](https://huggingface.co/SmilingWolf) made the WD tagger models, and the image preprocessing is taken from the demo of those models.
+- The ML-Danbooru models are served as ONNX by [deepghs](https://huggingface.co/deepghs/ml-danbooru-onnx).
+
+The original extension states its copyright as: public domain, except borrowed parts (e.g. `dbimutils.py`).

@@ -1,0 +1,200 @@
+# WD14 Tagger for Stable Diffusion WebUI Forge Neo
+
+[Stable Diffusion WebUI Forge - Neo](https://github.com/Haoming02/sd-webui-forge-classic/tree/neo) 上で、1枚の画像またはフォルダ内の画像全体から booru 形式のタグを抽出する拡張機能です。
+
+[English README](README.md) | [オリジナル版の README](original_readme.md)
+
+[picobyte/stable-diffusion-webui-wd14-tagger](https://github.com/picobyte/stable-diffusion-webui-wd14-tagger) のフォークです。オリジナル版は Forge Neo では読み込めなくなったため、Neo で動くようにした上で整理しました。変更点は[オリジナル版との違い](#オリジナル版との違い)にまとめています。開発と動作確認は Forge Neo のみ（neo 2.33.1、Python 3.13）で行っています。Automatic1111 版 WebUI や元の Forge 向けではないので、そちらではオリジナル版を使ってください。
+
+## インストール
+
+1. WebUI の *Extensions* -> *Install from URL* を開き、このリポジトリの URL を入力して *Install* を押します。
+   ```
+   https://github.com/UkyoMatsushima0607/stable-diffusion-webui-wd14-tagger-neo
+   ```
+   または `extensions` フォルダに直接クローンします。
+   ```sh
+   git clone https://github.com/UkyoMatsushima0607/stable-diffusion-webui-wd14-tagger-neo.git extensions/stable-diffusion-webui-wd14-tagger-neo
+   ```
+2. WebUI を完全に再起動します。*Tagger* タブが追加されます。
+
+オリジナル版を入れている場合は、先に削除してください。モジュール名が同じなので、両方を同時に入れることはできません。
+
+モデルは同梱していません。あるモデルで初めて解析するときに HuggingFace からダウンロードします。大きいモデルは 1GB を超えます。
+
+## 使い方
+
+### 画像1枚
+
+*Single process* タブの *Source* に画像をドロップすると、すぐに解析します。設定を変えたあとは *Interrogate image* を押すと再解析します。同じ画像の再解析ではモデルを動かし直しません。
+
+結果は右側に表示されます。
+
+- **Tags**: タグの文字列です。コピーボタンが付いています。内容は編集でき、*Send to txt2img* と *Send to img2img* はこの欄の内容を送ります。
+- その下に、同じタグのリンクと、レーティングとタグの信頼度が並びます。
+- **Excluded tags**: 採用されなかったタグと、その信頼度です。
+
+タグのリンクをクリックすると、採用されたタグなら *Keep tag* に、除外されたタグなら *Exclude tag* に追加します。信頼度の一覧では、名前をクリックすると *Keep tag* に、パーセント表示をクリックすると *Exclude tag* に追加します。
+
+### フォルダ内の画像をまとめて
+
+*Batch from directory* タブでフォルダを入力して *Interrogate* を押します。サブフォルダも対象にするには `D:\images\**\*` のような glob パターンを使います。
+
+*Save to tags files* にチェックがあると、画像ごとにタグを書いた `.txt` ファイルを作ります。保存先は画像と同じ場所か、*Output directory* を入力していればその下です。画面に出る結果は全画像の平均です。重複とみられる画像は *Gallery* タブに並びます。
+
+### タブ上の設定
+
+すべての設定は *Interrogate* ボタンを押した時点で読み取ります。画面に表示されている値がそのまま使われます。
+
+| 設定 | 内容 |
+| --- | --- |
+| Interrogator | 使うモデル。一覧は精度の高い順で、ローカルモデルは末尾に並びます。 |
+| Weight threshold | タグを採用する信頼度の下限。 |
+| Character tag threshold | キャラクター名のタグ用の下限。キャラクター名は高い信頼度がないと誤りやすいため、別に設定します。`1` にするとキャラクタータグを一切出しません。どのタグがキャラクターかを区別できるのは WD 系モデルだけです。 |
+| Min tag fraction in batch and interrogations | 複数の画像、または解析を合算したときに、タグがしきい値を超えている必要がある割合。 |
+| Combine interrogations | 次の解析結果を置き換えずに合算します。複数のモデルや画像を組み合わせるときに使います。 |
+| Unload model after running | 解析のたびにモデルのメモリを解放します。 |
+| Additional tags | 常に先頭に追加するタグ。 |
+| Keep tag | 信頼度にかかわらず採用するタグ。通常の文字列です。 |
+| Exclude tag | 採用しないタグ。正規表現で、タグ全体に対して大文字小文字を区別せずに照合します。 |
+| Search tag / Replace tag | タグの置き換え。n 番目の検索式に一致したタグを n 番目の置換タグにします。検索側は Exclude tag と同じ正規表現です。 |
+| Multi string search | 入力した文字列のいずれかを含むタグだけを表示します。*Move visible tags to ...* は表示中のタグを Keep / Exclude に追加します。 |
+| Preset | 上記の設定を名前を付けて保存し、あとで読み込みます。 |
+
+### *Settings* タブの設定
+
+*Settings* -> *Tagger* にあります。
+
+| 設定 | 既定値 |
+| --- | --- |
+| Tag file output format: タグファイルの名前。`[name]`、`[extension]`、`[hash:<アルゴリズム>]`、`[output_extension]` が置き換えられます。 | `[name].[output_extension]` |
+| Maximum number of tags to be shown in the UI: 画面に表示するタグの最大数 | 100 |
+| Glob recursively with input directory pattern: 入力パターンを再帰的に展開する | オン |
+| Auto load and save JSON database: 一括解析の信頼度を出力先の `db.json` に保存し、次回はモデルを動かさずに済ませる | オフ |
+| Store images in database: 画像をデータベースに保持する | オフ |
+| Write weights to tags files: タグファイルに重みも書く | オフ |
+| Console log tag counts per file, no progress bar: ファイルごとのタグ数をコンソールに出す（進捗バーなし） | オフ |
+| Use spaces instead of underscore: アンダースコアを空白にする | オン |
+| Underscore replacement excludes: 空白にしないタグ（`^_^` などの顔文字） | |
+| Escape brackets: 括弧をエスケープする | オフ |
+| HuggingFace cache directory: モデルの保存先 | 下記参照 |
+
+## モデル
+
+| UI 上の名前 | API での名前 | 提供元 |
+| --- | --- | --- |
+| WD EVA02 Large v3（既定） | `wd-eva02-large-tagger-v3` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-eva02-large-tagger-v3) |
+| WD ViT Large v3 | `wd-vit-large-tagger-v3` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-vit-large-tagger-v3) |
+| WD SwinV2 v3 | `wd-swinv2-tagger-v3` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-swinv2-tagger-v3) |
+| WD ConvNeXT v3 | `wd-convnext-tagger-v3` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-convnext-tagger-v3) |
+| WD ViT v3 | `wd-vit-tagger-v3` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-vit-tagger-v3) |
+| WD14 MOAT v2 | `wd-v1-4-moat-tagger-v2` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-v1-4-moat-tagger-v2) |
+| WD14 SwinV2 v2 | `wd-v1-4-swinv2-tagger-v2` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-v1-4-swinv2-tagger-v2) |
+| WD14 ConvNeXTV2 v2 | `wd-v1-4-convnextv2-tagger-v2` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-v1-4-convnextv2-tagger-v2) |
+| WD14 ConvNeXT v2 | `wd-v1-4-convnext-tagger-v2` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-v1-4-convnext-tagger-v2) |
+| WD14 ViT v2 | `wd-v1-4-vit-tagger-v2` | [SmilingWolf](https://huggingface.co/SmilingWolf/wd-v1-4-vit-tagger-v2) |
+| ML-Danbooru Caformer dec-5-97527 | `mld-caformer.dec-5-97527` | [deepghs](https://huggingface.co/deepghs/ml-danbooru-onnx) |
+| ML-Danbooru TResNet-D 6-30000 | `mld-tresnetd.6-30000` | [deepghs](https://huggingface.co/deepghs/ml-danbooru-onnx) |
+
+ダウンロードしたモデルは HuggingFace のキャッシュフォルダに保存されます。環境変数 `HF_HOME` か `HUGGINGFACE_HUB_CACHE` が設定されていればその場所、なければ WebUI の `models/interrogators` です。設定で変更できます。
+
+### ローカルモデル
+
+ダウンロードせずに使いたいモデルや、一覧にないモデルは、`models/TaggerOnnx` にフォルダを作り、`.onnx` ファイル1つとその `selected_tags.csv` を置きます。
+
+```
+models/
+└╴TaggerOnnx/
+  └╴my-tagger/
+    ├╴model.onnx
+    └╴selected_tags.csv
+```
+
+フォルダ名がモデル名になります。WD 系 tagger と同じ形式のモデルである必要があります。フォルダ名を上の表の API 名（例: `wd-vit-tagger-v3`）にすると、そのモデルのダウンロードの代わりに使われます。別の場所に置く場合は起動オプション `--onnxtagger-path` で指定します。追加したら *Interrogator* の横の更新ボタンを押してください。
+
+## GPU で動かす
+
+GPU 版の onnxruntime が入っていない限り CPU で動きます。インストーラーが入れるのは CPU 版だけです。CPU でも1枚なら少し待つ程度ですが、大量の画像を一括解析するなら GPU が有利です。
+
+切り替えるには、WebUI を終了してから、WebUI の Python 環境でパッケージを入れ替えます。
+
+```sh
+venv\Scripts\python.exe -m pip uninstall -y onnxruntime
+venv\Scripts\python.exe -m pip install onnxruntime-gpu
+```
+
+お使いの Python と CUDA のバージョンに合う `onnxruntime-gpu` が必要で、提供されているかどうかは環境によります。モデルを読み込むと、コンソールに実行先が `(CUDA)` または `(CPU)` と表示されます。元に戻すには `onnxruntime-gpu` を削除して `onnxruntime` を入れ直します。
+
+`--additional-device-ids gpu:1` で別の GPU を選べます。`--additional-device-ids cpu:0` を付けると常に CPU で動かします。
+
+## API
+
+WebUI を `--api` 付きで起動します。`--api-auth` を使っている場合は、ここでも同じ認証が必要です。
+
+| エンドポイント | |
+| --- | --- |
+| `GET /tagger/v1/interrogators` | モデル名の一覧。 |
+| `POST /tagger/v1/interrogate` | 画像1枚を解析します。 |
+| `POST /tagger/v1/unload-interrogators` | 読み込み済みの全モデルのメモリを解放します。 |
+
+`interrogate` のリクエスト:
+
+```json
+{
+  "image": "<画像ファイルを base64 エンコードしたもの>",
+  "model": "wd-vit-tagger-v3",
+  "threshold": 0.35,
+  "character_threshold": 0.85
+}
+```
+
+`threshold` を省略すると `0` になり、すべてのタグを返します。`character_threshold` を省略すると `threshold` と同じ値になります。レスポンスは、しきい値を超えたタグの信頼度と、すべてのレーティングの信頼度です。
+
+```json
+{
+  "caption": {
+    "tag": {"1girl": 0.99, "solo": 0.97},
+    "rating": {"general": 0.92, "sensitive": 0.07, "questionable": 0.0, "explicit": 0.0}
+  }
+}
+```
+
+API が返すタグはモデルの表記そのまま（`long_hair`）です。アンダースコアの置換や Keep / Exclude など、タブ上の設定は適用されません。
+
+## オリジナル版との違い
+
+Forge Neo で動かすための変更:
+
+- Forge Neo、Gradio 4、Pydantic 2 で削除・改名されたものへの対応。
+- アップロードした画像の解析が2回ではなく1回になりました。
+- タグのクリックが再び動くようになりました。引用符や括弧を含むタグでも動きます。
+
+削除したもの:
+
+- **DeepDanbooru モデル**と、TensorFlow が必要だった機能すべて。*huge batch query* モードと起動オプション `--deepdanbooru-projects-path` も含みます。対応するのは ONNX モデルだけになり、TensorFlow をインストールしなくなりました。
+- **API のキュー機能**（`queue` と `name_in_queue`）。解析は1リクエストに1レスポンスです。
+- WD14 v1 モデル。
+
+動作が変わったもの:
+
+- API でのモデル名が HuggingFace のリポジトリ名になりました。例えば `wd14-vit.v2` は `wd-v1-4-vit-tagger-v2` です。
+- 既定のモデルは一覧の最後ではなく WD EVA02 Large v3 です。
+- キャラクタータグに専用のしきい値があります。
+- タブ上の設定は解析する時点で読み取ります。オリジナル版は入力欄を離れるたびにサーバーへ送る作りで、画面の表示とずれることがあり、画像生成中は終わるまで待たされました。
+- *Multi string search* は正規表現ではなく、入力した文字列そのものを探します。
+- JSON データベース（`db.json`）は既定でオフです。
+- `models/TaggerOnnx` 内のフォルダは、名前を問わずローカルモデルとして扱います。
+
+追加したもの:
+
+- WD v3 モデル。
+- コピーボタン付きの *Tags* 欄。
+- API の `character_threshold`。
+
+## クレジット
+
+- オリジナルの拡張機能は [toriato](https://github.com/toriato/stable-diffusion-webui-wd14-tagger) によるもので、このフォークの元になったフォークは [picobyte](https://github.com/picobyte/stable-diffusion-webui-wd14-tagger) がメンテナンスしていました。
+- WD tagger モデルは [SmilingWolf](https://huggingface.co/SmilingWolf) によるもので、画像の前処理はそのモデルのデモから取り入れています。
+- ML-Danbooru モデルの ONNX 版は [deepghs](https://huggingface.co/deepghs/ml-danbooru-onnx) が公開しています。
+
+オリジナル版は著作権について「パブリックドメイン（`dbimutils.py` などの借用部分を除く）」と記載しています。

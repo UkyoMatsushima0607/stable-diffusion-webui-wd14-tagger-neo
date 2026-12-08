@@ -1,0 +1,5 @@
+# keep LF line endings in the repository and in the working tree, whatever
+# core.autocrlf is set to
+* text=auto eol=lf
+
+*.png binary

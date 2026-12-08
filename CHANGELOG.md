@@ -1,3 +1,25 @@
+# Forge Neo fork (2026-12-08)
+
+This fork only supports Stable Diffusion WebUI Forge Neo. See the README for
+the full list of differences from the original extension.
+
+Breaking changes:
+- DeepDanbooru models, the huge batch query mode and everything else that
+  needed TensorFlow were removed, with the --deepdanbooru-projects-path option.
+- The api names of the models are the names of their HuggingFace repositories.
+- The queue of the api (queue, name_in_queue) was removed.
+- The JSON database (db.json) is off by default.
+- Multi string search takes plain strings, not regular expressions.
+
+Other changes:
+- Works with Forge Neo, Gradio 4 and Pydantic 2.
+- WD v3 models; WD EVA02 Large v3 is the default.
+- A threshold of their own for character tags, also in the api.
+- A Tags box with a copy button.
+- The settings of the tab are read when you interrogate.
+- Any folder in models/TaggerOnnx is a local model.
+
+Everything below is the changelog of the original extension.
 
 Api changes:
 Image interrogation via api receives two extra parameters; empty strings by
