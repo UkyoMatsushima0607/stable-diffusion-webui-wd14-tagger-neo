@@ -1,8 +1,5 @@
 huggingface_hub
 numpy
 onnxruntime
-opencv_python
-packaging
-pandas
 Pillow
 tqdm

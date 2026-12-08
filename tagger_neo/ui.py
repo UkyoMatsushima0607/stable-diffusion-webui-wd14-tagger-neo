@@ -14,7 +14,8 @@ from modules.call_queue import wrap_gradio_gpu_call  # pylint: disable=import-er
 
 from tagger_neo import utils  # pylint: disable=import-error
 from tagger_neo.interrogator import Interrogator as It  # pylint: disable=E0401
-from tagger_neo.uiset import EXISTING, QData, Session  # pylint: disable=import-error # noqa: E501
+from tagger_neo.uiset import (  # pylint: disable=import-error
+    CONFIDENCE_FLOOR, EXISTING, QData, Session)
 
 TAG_INPUTS = ["add", "keep", "exclude", "search", "replace"]
 COMMON_OUTPUT = Tuple[
@@ -63,8 +64,11 @@ def on_interrogator_picked(name: str) -> Tuple:
     text = f'Thresholds for {html_esc(name)}: weight {general}'
     if character is not None:
         text += f', character tags {character}'
-    return (general, gr.update() if character is None else character,
-            text + '.')
+    text += '.'
+    if picked.floor > CONFIDENCE_FLOOR:
+        # the sliders go lower than what this model is kept of
+        text += f' Tags below {picked.floor} are not kept for this model.'
+    return (general, gr.update() if character is None else character, text)
 
 
 def apply_settings(

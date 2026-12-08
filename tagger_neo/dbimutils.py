@@ -1,7 +1,5 @@
 """DanBooru IMage Utility functions"""
 
-import cv2
-import numpy as np
 from PIL import Image
 
 
@@ -18,29 +16,12 @@ def fill_transparent(image: Image.Image, color='WHITE'):
     return image
 
 
-def make_square(img, target_size):
-    """ Make an image square """
-    old_size = img.shape[:2]
-    desired_size = max(old_size)
-    desired_size = max(desired_size, target_size)
-
-    delta_w = desired_size - old_size[1]
-    delta_h = desired_size - old_size[0]
-    top, bottom = delta_h // 2, delta_h - (delta_h // 2)
-    left, right = delta_w // 2, delta_w - (delta_w // 2)
-
-    color = [255, 255, 255]
-    new_im = cv2.copyMakeBorder(
-        img, top, bottom, left, right, cv2.BORDER_CONSTANT, value=color
-    )
-    return new_im
-
-
-def smart_resize(img, size):
-    """ Resize an image """
-    # Assumes the image has already gone through make_square
-    if img.shape[0] > size:
-        img = cv2.resize(img, (size, size), interpolation=cv2.INTER_AREA)
-    elif img.shape[0] < size:
-        img = cv2.resize(img, (size, size), interpolation=cv2.INTER_CUBIC)
-    return img
+def pad_to_square(image: Image.Image, color=(255, 255, 255)) -> Image.Image:
+    """ the image in the middle of a square of its longest side """
+    width, height = image.size
+    side = max(width, height)
+    if width == height:
+        return image
+    square = Image.new('RGB', (side, side), color)
+    square.paste(image, ((side - width) // 2, (side - height) // 2))
+    return square

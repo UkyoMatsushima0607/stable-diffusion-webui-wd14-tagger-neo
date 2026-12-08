@@ -10,6 +10,7 @@ is here was taken from the code their authors published with them:
 """
 import csv
 import json
+import os
 from typing import Dict, List, NamedTuple, Optional, Set, Tuple
 
 import numpy as np
@@ -40,6 +41,11 @@ CSV_CATEGORIES = {0: GENERAL, 4: CHARACTER, 9: RATING}
 # categories that some of these models have and that are left out, unless the
 # setting for it says otherwise
 DEFAULT_SKIP = settings.DEFAULT_SKIP_CATEGORIES
+
+# Camie Tagger and the CL Taggers give nearly all of their tens of thousands
+# of tags between 0.05 and 0.1 for any image, and under a thousand 0.2 or
+# more. Their authors give thresholds of about 0.5.
+NOISY_FLOOR = 0.2
 
 
 class Spec(NamedTuple):
@@ -115,9 +121,12 @@ class OnnxTagger(Interrogator):
     def __init__(self, name: str, repo_id: str, model_path: str,
                  tags_path: str, spec: Spec,
                  thresholds: Optional[Tuple[float, Optional[float]]] = None,
-                 more_files: Tuple[str, ...] = ()) -> None:
+                 more_files: Tuple[str, ...] = (),
+                 floor: Optional[float] = None) -> None:
         super().__init__(name)
         self.thresholds = thresholds
+        if floor is not None:
+            self.floor = floor
         # files the model file needs next to it
         self.more_files = more_files
         self.repo_id = repo_id
@@ -128,6 +137,17 @@ class OnnxTagger(Interrogator):
         # per kind of tag, the outputs of the model that are of that kind
         self.ratings: List[Tuple[int, str]] = []
         self.by_category: Dict[str, List[Tuple[int, str]]] = {}
+        # the outputs that are tags, for the categories that are left out
+        self.selected: Dict[frozenset, Tuple[np.ndarray, np.ndarray]] = {}
+        # the model file and the tags file of a model in a folder of the
+        # user, which is then not downloaded
+        self.local: Optional[Tuple[str, str]] = None
+
+    def use_local(self, model_file: str, tags_file: str) -> None:
+        if self.local != (model_file, tags_file):
+            self.unload()
+            self.tags = None
+            self.local = (model_file, tags_file)
 
     def download(self, filename: str) -> str:
         cache = getattr(shared.opts, 'tagger_hf_cache_dir', Its.hf_cache)
@@ -146,8 +166,9 @@ class OnnxTagger(Interrogator):
                 f'set the HF_TOKEN environment variable.') from err
 
     def load_tags(self) -> None:
-        self.tags = read_tags(self.download(self.tags_path),
-                              self.spec.tags_format)
+        tags_file = self.local[1] if self.local else \
+            self.download(self.tags_path)
+        self.tags = read_tags(tags_file, self.spec.tags_format)
         self.ratings = []
         self.by_category = {}
         for index, tag in enumerate(self.tags):
@@ -161,6 +182,26 @@ class OnnxTagger(Interrogator):
                     (index, name))
         self.characters = {
             name for _, name in self.by_category.get(CHARACTER, [])}
+        self.selected = {}
+
+    @staticmethod
+    def arrays(outputs: List[Tuple[int, str]]
+               ) -> Tuple[np.ndarray, np.ndarray]:
+        """ the numbers and the names of these outputs of the model """
+        outputs = sorted(outputs)
+        # an object array, so that the names stay python strings
+        return (np.array([index for index, _ in outputs], dtype=np.int64),
+                np.array([name for _, name in outputs], dtype=object))
+
+    def tag_outputs(self) -> Tuple[np.ndarray, np.ndarray]:
+        """ the outputs that are tags, without the categories that the
+        setting leaves out """
+        skip = frozenset(self.skipped_categories())
+        if skip not in self.selected:
+            self.selected = {skip: self.arrays([
+                output for category, outputs in self.by_category.items()
+                if category not in skip for output in outputs])}
+        return self.selected[skip]
 
     def character_tags(self) -> Set[str]:
         return self.characters
@@ -169,12 +210,18 @@ class OnnxTagger(Interrogator):
         if self.tags is None:
             self.load_tags()
 
-        print(f'Loading {self.name} model file from {self.repo_id}, '
-              f'{self.model_path}')
-        for filename in self.more_files:
-            self.download(filename)
-        self.model, device = create_session(self.download(self.model_path))
-        print(f'Loaded {self.name} model from {self.repo_id} ({device})')
+        if self.local:
+            # what else the model file needs has to be next to it
+            source = model_file = self.local[0]
+        else:
+            source = self.repo_id
+            print(f'Loading {self.name} model file from {self.repo_id}, '
+                  f'{self.model_path}')
+            for filename in self.more_files:
+                self.download(filename)
+            model_file = self.download(self.model_path)
+        self.model, device = create_session(model_file)
+        print(f'Loaded {self.name} model from {source} ({device})')
 
     def batch_size(self) -> int:
         if self.single_only:
@@ -220,25 +267,19 @@ class OnnxTagger(Interrogator):
         skip = getattr(shared.opts, 'tagger_skip_categories', DEFAULT_SKIP)
         return {x.strip().lower() for x in str(skip).split(',')}
 
-    def predict(self, batch: np.ndarray) -> List[Confidences]:
+    def predict(self, batch: np.ndarray, floor=0.0) -> List[Confidences]:
         input_name = self.model.get_inputs()[0].name
         output_name = self.model.get_outputs()[self.spec.output].name
         output = self.model.run([output_name], {input_name: batch})[0]
+        output = output.astype(np.float64)
         if self.spec.sigmoid:
             output = 1 / (1 + np.exp(-np.clip(output, -30, 30)))
 
-        skip = self.skipped_categories()
-        results = []
-        # plain python floats: numpy scalars can not be written to db.json
-        for row in output.astype(np.float64).tolist():
-            ratings = {name: row[index] for index, name in self.ratings}
-            tags = {}
-            for category, outputs in self.by_category.items():
-                if category not in skip:
-                    for index, name in outputs:
-                        tags[name] = row[index]
-            results.append((ratings, tags))
-        return results
+        rating_rows, rating_names = self.arrays(self.ratings)
+        tag_rows, tag_names = self.tag_outputs()
+        return [(self.pick(row, rating_rows, rating_names, 0.0),
+                 self.pick(row, tag_rows, tag_names, floor))
+                for row in output]
 
 
 CLIP_MEAN = (0.48145466, 0.4578275, 0.40821073)
@@ -273,6 +314,7 @@ def taggers() -> Dict[str, OnnxTagger]:
                       tags_format='camie'),
             # the "macro optimized" one, which its author recommends
             thresholds=(0.49, 0.49),
+            floor=NOISY_FLOOR,
         ),
         'cl-tagger-1.02': OnnxTagger(
             'CL Tagger 1.02',
@@ -282,6 +324,7 @@ def taggers() -> Dict[str, OnnxTagger]:
             spec=Spec(448, 'pad', resampling.BICUBIC, HALF, HALF, bgr=True,
                       tags_format='cl'),
             thresholds=(0.55, 0.6),
+            floor=NOISY_FLOOR,
         ),
         'cl-tagger-v2': OnnxTagger(
             'CL Tagger v2.01a',
@@ -292,6 +335,7 @@ def taggers() -> Dict[str, OnnxTagger]:
             spec=Spec(384, 'stretch', resampling.BILINEAR, HALF, HALF,
                       tags_format='vocabulary'),
             thresholds=(0.5, 0.5),
+            floor=NOISY_FLOOR,
             more_files=('v2_01a/model.onnx.data',),
         ),
         'joytag': OnnxTagger(
@@ -304,3 +348,55 @@ def taggers() -> Dict[str, OnnxTagger]:
             thresholds=(0.4, None),
         ),
     }
+
+
+# Which of the taggers a folder of the user holds, by the file with its tags.
+# The first that fits: CL Tagger v2 also has a file that ends in
+# metadata.json, as the one with the tags of Camie Tagger does.
+LOCAL_KINDS = (
+    ('cl-tagger-v2', lambda name: name.endswith('vocabulary.json')),
+    ('cl-tagger-1.02', lambda name: name == 'tag_mapping.json'),
+    ('camie-tagger-v2', lambda name: name.endswith('metadata.json')),
+    ('joytag', lambda name: name == 'top_tags.txt'),
+)
+
+
+def is_pixai_csv(path: str) -> bool:
+    """ the csv of PixAI Tagger has a column that those of the WD taggers
+    do not have """
+    try:
+        with open(path, encoding='utf-8', newline='') as file:
+            return 'ips' in next(csv.reader(file), [])
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def find_local(folder: str, names: List[str], key: Optional[str] = None
+               ) -> Optional[Tuple[str, str]]:
+    """ (key of the tagger it is, path of the file with its tags) for the
+    files of a folder, None if it is none of the taggers of this module.
+    With a key only that tagger is looked for. """
+    names = sorted(names)
+    tables = [name for name in names if name.endswith('.csv')]
+    if key in (None, 'pixai-tagger-v0.9'):
+        for name in tables:
+            path = os.path.join(folder, name)
+            if is_pixai_csv(path):
+                return 'pixai-tagger-v0.9', path
+    if key is None and tables:
+        # a WD tagger, whatever else is in the folder
+        return None
+    for kind, fits in LOCAL_KINDS:
+        if key in (None, kind):
+            for name in names:
+                if fits(name):
+                    return kind, os.path.join(folder, name)
+    return None
+
+
+def local_tagger(name: str, kind: str) -> OnnxTagger:
+    """ a tagger for a folder of the user, that works as this kind does """
+    family = taggers()[kind]
+    return OnnxTagger(name, repo_id='', model_path='', tags_path='',
+                      spec=family.spec, thresholds=family.thresholds,
+                      floor=family.floor)

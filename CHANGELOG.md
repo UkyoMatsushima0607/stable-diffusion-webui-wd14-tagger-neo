@@ -6,6 +6,11 @@ the full list of differences from the original extension.
 Breaking changes:
 - db.json has a new format, one of the original is not read and is replaced.
 - Tags with a confidence below 0.005 are dropped, also for the keep tags.
+  For Camie Tagger and the CL Taggers that is 0.2: they give nearly all
+  tags more than 0.005, which made them ten times as slow as they are.
+- The images for the WD taggers are resized by Pillow, as the demo of the
+  models does. The confidences change a little, and small images are
+  enlarged. pandas and OpenCV are no longer needed.
 - The maximum number of tags is for the screen only: a tags file has all
   tags above the thresholds, not the first 100.
 - Picking an interrogator sets the thresholds to those its author gives,
@@ -29,7 +34,8 @@ Other changes:
 - A threshold of their own for character tags, also in the api.
 - A Tags box with a copy button.
 - The settings of the tab are read when you interrogate.
-- Any folder in models/TaggerOnnx is a local model.
+- Any folder in models/TaggerOnnx is a local model, of any of the kinds in
+  the list.
 - A directory of images is read in several threads. The WD v3 models and the
   new taggers can be given several images at once, which is off by default:
   it gains little and takes video memory.

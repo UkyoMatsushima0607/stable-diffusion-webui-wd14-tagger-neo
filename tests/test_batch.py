@@ -137,8 +137,8 @@ class BatchTest(unittest.TestCase):
         shared.opts.tagger_batch_size = 4
         calls = []
         predict = self.model.predict
-        self.model.predict = lambda batch: (calls.append(len(batch)),
-                                            predict(batch))[1]
+        self.model.predict = lambda batch, floor=0: (calls.append(len(batch)),
+                                            predict(batch, floor))[1]
         session, files = self.interrogate()
         # 11 images; the last three are filled up to a batch
         self.assertEqual(calls, [4, 4, 4])
@@ -162,8 +162,8 @@ class BatchTest(unittest.TestCase):
         model = local_interrogator(self.root / 'one-image')
         calls = []
         predict = model.predict
-        model.predict = lambda batch: (calls.append(len(batch)),
-                                       predict(batch))[1]
+        model.predict = lambda batch, floor=0: (calls.append(len(batch)),
+                                       predict(batch, floor))[1]
         _, files = self.interrogate(model=model)
         model.unload()
         self.assertEqual(calls, [1] * self.COUNT)
@@ -175,10 +175,10 @@ class BatchTest(unittest.TestCase):
         shared.opts.tagger_batch_size = 4
         predict = self.model.predict
 
-        def fails_on_batches(batch):
+        def fails_on_batches(batch, floor=0):
             if len(batch) > 1:
                 raise RuntimeError('out of memory')
-            return predict(batch)
+            return predict(batch, floor)
         self.model.predict = fails_on_batches
         _, files = self.interrogate()
         self.assertTrue(self.model.single_only)
@@ -278,8 +278,8 @@ class BatchTest(unittest.TestCase):
         # the next one is not interrupted, and has four of them already
         calls = []
         predict = self.model.predict
-        self.model.predict = lambda batch: (calls.append(len(batch)),
-                                            predict(batch))[1]
+        self.model.predict = lambda batch, floor=0: (calls.append(len(batch)),
+                                            predict(batch, floor))[1]
         _, files = self.interrogate(session=session)
         self.assertEqual(len(files), self.COUNT)
         self.assertEqual(len(calls), self.COUNT - 4)

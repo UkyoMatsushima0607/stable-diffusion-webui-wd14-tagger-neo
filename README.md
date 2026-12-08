@@ -52,7 +52,16 @@ The progress is shown above the info text. *Interrupt* stops after the images th
 
 While the tab stays open, an image that was interrogated with a model is not interrogated with it again; only the settings are applied anew, which is quick. A file is recognized by its contents, so renaming or copying it does not matter. With *Auto load and save JSON database* in the *Settings* tab this is also kept in a `db.json` in the output directory, for the next time.
 
-The images are read and resized in several threads while the model works. On an RTX 4090 that took 200 images of about a megapixel from 14 to 34 images per second with WD EVA02 Large v3. A smaller model gains more: WD14 MOAT v2, which is no longer in the list, went from 15 to 68.
+The images are read and resized in several threads while the model works. On an RTX 4090 that took 200 images of about a megapixel from 14 to 34 images per second with WD EVA02 Large v3. For 200 PNG images of about a megapixel, one at a time and without `db.json`:
+
+| Model | Images per second |
+| --- | --- |
+| WD EVA02 Large v3 | 34 |
+| PixAI Tagger v0.9 | 33 |
+| Camie Tagger v2 | 80 |
+| CL Tagger 1.02 | 33 |
+| CL Tagger v2.01a | 42 |
+| JoyTag | 107 |
 
 The WD v3 models and the taggers that are not WD taggers can also be given several images at once, see *Images the model is given at once* in the *Settings* tab. That gains little and costs video memory: with WD EVA02 Large v3, 4 images at once were 10% faster than 1 and took 3 GB instead of 2 GB; 8 at once were no faster than 4 and took 4.8 GB.
 
@@ -71,7 +80,7 @@ Every setting is read when you press an *Interrogate* button, so what you see on
 | Character tags first | Put the character tags in front of the other tags, in the *Tags* box and in the tags files. |
 | Add the rating as a tag | Add the most likely rating (`general`, `sensitive`, `questionable` or `explicit`) as the last tag, in the *Tags* box and in the tags files. |
 | Additional tags | Always added, in front. |
-| Keep tag | Tags that are included whatever their confidence, as long as the model does not rule them out (a confidence below 0.005). Plain text. |
+| Keep tag | Tags that are included whatever their confidence, as long as the model does not rule them out (a confidence below 0.005, or below 0.2 for Camie Tagger and the CL Taggers). Plain text. |
 | Exclude tag | Tags that are never included. Regular expressions, matched against the whole tag, ignoring case. |
 | Search tag / Replace tag | Rename tags: the n-th search expression is replaced by the n-th replace tag. The search tags are regular expressions like the exclude tags. |
 | Multi string search | Only show the tags that contain one of these strings. *Move visible tags to ...* adds the shown tags to the keep or exclude tags. |
@@ -126,12 +135,13 @@ The last five are not WD taggers, and differ in what they know and in the thresh
 
 - Of the categories that the WD taggers do not have, the series (copyright) are given as ordinary tags. Artist, meta, year, quality and model are left out, because they are seldom what you want in a caption; *Categories of tags that are left out* in the *Settings* tab changes that.
 - Without a rating, *Add the rating as a tag* adds nothing. Without characters, the character threshold and *Character tags first* do nothing.
+- Camie Tagger and the CL Taggers give nearly every tag they know a confidence of 0.05 to 0.1, whatever the image. Of these models only the tags of 0.2 and more are kept, so a threshold below 0.2 gives no more tags than 0.2 does. The API still returns all of them.
 - The models are downloaded when you first use them and are not part of this extension; their licenses are those of their authors.
 - **CL Tagger v2** has a [license of its own](https://huggingface.co/cella110n/cl_tagger_v2/blob/main/LICENSE.md), which for one forbids passing the model on, and is only given to those who agree to it. Log in to HuggingFace, ask for access on the page of the model, and give your computer a token of your account: run `hf auth login`, or set the `HF_TOKEN` environment variable. Without that the tagger tells you so when you pick the model. Its author marks `v2_01a` as provisional: it can be replaced under the same name.
 
 ### Local models
 
-To use a model without downloading, or one that is not in the list, make a folder for it in `models/TaggerOnnx` with exactly one `.onnx` file and its `selected_tags.csv`:
+To use a model without downloading, or one that is not in the list, make a folder for it in `models/TaggerOnnx` with exactly one `.onnx` file and the file with its tags:
 
 ```
 models/
@@ -141,7 +151,20 @@ models/
     └╴selected_tags.csv
 ```
 
-The folder name becomes the name of the model. It has to be a model in the format of the WD taggers. A folder named like one of the API names above, e.g. `wd-vit-tagger-v3`, replaces the download of that model. Use `--onnxtagger-path` to keep these folders somewhere else. Press the refresh button next to *Interrogator* after adding one.
+The folder name becomes the name of the model. Which kind of model it is, follows from the file with the tags:
+
+| File with the tags | Taken to be |
+| --- | --- |
+| a `.csv`, `selected_tags.csv` if there are several | a WD tagger |
+| a `.csv` with an `ips` column | PixAI Tagger |
+| `...metadata.json` | Camie Tagger |
+| `tag_mapping.json` | CL Tagger 1 |
+| `...vocabulary.json` | CL Tagger v2 |
+| `top_tags.txt` | JoyTag |
+
+The images are prepared as for that model, so another model only works if it was made the same way. If a model has more files that belong to it, such as the `model.onnx.data` of CL Tagger v2, put them in the folder as well.
+
+A folder named like one of the API names above, e.g. `wd-swinv2-tagger-v3`, replaces the download of that model. Use `--onnxtagger-path` to keep these folders somewhere else. Press the refresh button next to *Interrogator* after adding one.
 
 ## Running on the GPU
 
@@ -233,7 +256,7 @@ Changed in behavior:
 - *Maximum number of tags to be shown in the UI* is only that. In the original a tags file had no more tags than that either, 100 by default.
 - Picking a model sets the thresholds to those of its author.
 - The JSON database (`db.json`) is off by default, and has a format of its own: per image the size, time and checksum of the file, and per checksum the confidences of each model. A `db.json` of the original is not read, and is replaced.
-- Tags with a confidence below 0.005 are dropped right away. They were never shown, but could be kept with *Keep tag*.
+- Tags with a confidence below 0.005 (0.2 for Camie Tagger and the CL Taggers) are dropped right away. They were never shown, but could be kept with *Keep tag*.
 - *Combine interrogations* combines every interrogation since it was ticked. In the original only results that came from the cache were combined.
 - Any folder in `models/TaggerOnnx` is accepted as a local model.
 
@@ -246,6 +269,8 @@ Added:
 - Progress and an *Interrupt* button for a directory of images.
 - *When the tags file exists*: overwrite, skip the image or append.
 - Every browser session has its own results. In the original two tabs or two users shared one, and saw and changed each other's.
+- Local models can be of any of the kinds in the list, not only WD taggers.
+- pandas and OpenCV are no longer needed. The images for the WD taggers are resized by Pillow, as the demo of those models does, which changes the confidences a little (up to 0.04 in a test). An image smaller than the model takes is now enlarged; it used to be put in the middle of a white square, which gave worse tags.
 - Tests that run without the WebUI: `python -m unittest discover -s tests -t .`
 - *Character tags first* and *Add the rating as a tag*.
 

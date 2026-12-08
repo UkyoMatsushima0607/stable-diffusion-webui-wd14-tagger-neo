@@ -74,12 +74,6 @@ class Entry(NamedTuple):
     tags: Dict[str, float]
 
 
-def above_floor(result: Confidences) -> Confidences:
-    """ a result of a model without the tags it rules out """
-    ratings, tags = result
-    return ratings, {k: v for k, v in tags.items() if v >= CONFIDENCE_FLOOR}
-
-
 def new_tags_file() -> Dict[str, float]:
     """ the tags of one tags file; not a lambda, the state of a session is
     copied for each new session """
@@ -502,9 +496,14 @@ class QData:
         if ratings and entry.tags_file is not None:
             self.file_ratings[entry.tags_file] = ratings[0]
 
+        # below this a tag only counts if it is to be kept anyway, or to
+        # show some of the tags that did not make it
+        lowest = min(self.threshold, self.char_threshold)
         count = 0
         for tag, val in tags:
             if val < CONFIDENCE_FLOOR:
+                break
+            if val < lowest and not self.keep_tags and                     len(self.discarded_tags) >= self.count_threshold:
                 break
 
             is_character = tag in self.character_tags
@@ -565,8 +564,10 @@ class QData:
             if not path:
                 continue
             self.image_dups[digest].add(path)
+            # without the tags that are 0.0 at this precision
             signature = ','.join(
-                f'({k},{v:.1f})' for k, v in sorted(entry.tags.items()))
+                f'({k},{v:.1f})' for k, v in sorted(entry.tags.items())
+                if v >= 0.05)
             self.image_dups[signature].add(path)
 
     def write_tags_file(self, file: Path, tags: List[str]) -> None:

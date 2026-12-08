@@ -17,7 +17,8 @@ except ImportError:
     onnx = None
 
 from tagger_neo import interrogator as it_module
-from tagger_neo.taggers import OnnxTagger, Spec, read_tags, taggers
+from tagger_neo.taggers import (
+    OnnxTagger, Spec, find_local, local_tagger, read_tags, taggers)
 
 HALF = (0.5, 0.5, 0.5)
 BICUBIC = Image.Resampling.BICUBIC
@@ -84,6 +85,69 @@ class TagsTest(unittest.TestCase):
             general, character = tagger.thresholds
             self.assertTrue(0 < general < 1, key)
             self.assertTrue(character is None or 0 < character < 1, key)
+
+
+class LocalTest(unittest.TestCase):
+    """ which tagger a folder of the user holds """
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()  # pylint: disable=R1732
+        self.folder = self.tmp.name
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def find(self, *names, key=None, table=''):
+        for name in names:
+            Path(self.folder, name).write_text(table, encoding='utf-8')
+        found = find_local(self.folder, list(names), key)
+        return found and (found[0], Path(found[1]).name)
+
+    def test_by_the_file_with_the_tags(self):
+        self.assertEqual(
+            self.find('model.onnx', 'model_metadata.json',
+                      'model_vocabulary.json'),
+            ('cl-tagger-v2', 'model_vocabulary.json'))
+        self.assertEqual(self.find('model.onnx', 'tag_mapping.json'),
+                         ('cl-tagger-1.02', 'tag_mapping.json'))
+        self.assertEqual(
+            self.find('a.onnx', 'camie-tagger-v2-metadata.json'),
+            ('camie-tagger-v2', 'camie-tagger-v2-metadata.json'))
+        self.assertEqual(self.find('model.onnx', 'top_tags.txt'),
+                         ('joytag', 'top_tags.txt'))
+        self.assertIsNone(self.find('model.onnx', 'readme.txt'))
+
+    def test_tables(self):
+        self.assertEqual(
+            self.find('model.onnx', 'selected_tags.csv',
+                      table='id,tag_id,name,category,count,ips\n'),
+            ('pixai-tagger-v0.9', 'selected_tags.csv'))
+        # a WD tagger, also with a file another tagger would have
+        self.assertIsNone(
+            self.find('model.onnx', 'selected_tags.csv', 'top_tags.txt',
+                      table='tag_id,name,category,count\n'))
+
+    def test_folder_with_the_name_of_a_tagger(self):
+        # only what that tagger needs counts
+        self.assertEqual(
+            self.find('model.onnx', 'tags.csv', 'top_tags.txt',
+                      key='joytag', table='tag_id,name\n'),
+            ('joytag', 'top_tags.txt'))
+        self.assertIsNone(self.find('model.onnx', 'top_tags.txt',
+                                    key='cl-tagger-v2'))
+
+    def test_local_tagger(self):
+        Path(self.folder, 'top_tags.txt').write_text('1girl\nsolo\n',
+                                                     encoding='utf-8')
+        tagger = local_tagger('mine', 'joytag')
+        tagger.use_local('nowhere.onnx', str(Path(self.folder,
+                                                  'top_tags.txt')))
+        self.assertEqual(tagger.spec, taggers()['joytag'].spec)
+        self.assertEqual(tagger.thresholds, (0.4, None))
+        # the tags are read from the folder, nothing is downloaded
+        tagger.load_tags()
+        self.assertEqual(tagger.tags, [('1girl', 'general'),
+                                       ('solo', 'general')])
 
 
 class PreprocessTest(unittest.TestCase):
@@ -205,6 +269,25 @@ class PredictTest(unittest.TestCase):
         self.assertAlmostEqual(tags['vocaloid'], sigmoid(5), places=5)
         self.assertEqual(self.tagger.character_tags(), {'hatsune_miku'})
 
+    def test_floor(self):
+        black = Image.new('RGB', (8, 8), (0, 0, 0))
+        everything = self.tagger.interrogate(black)[1]
+        ratings, tags = self.tagger.interrogate(
+            black, floor=everything['hatsune_miku'])
+        # the ratings are all kept, the tags from the floor up
+        self.assertEqual(list(ratings), ['general', 'explicit'])
+        self.assertEqual(list(tags), ['hatsune_miku', 'vocaloid'])
+        self.assertEqual(tags['vocaloid'], everything['vocaloid'])
+        self.assertIs(type(tags['vocaloid']), float)
+        self.assertIs(type(next(iter(tags))), str)
+
+    def test_floor_of_the_taggers(self):
+        for key, tagger in taggers().items():
+            general, character = tagger.thresholds
+            # what its author says to use is well above what is kept
+            self.assertLess(tagger.floor, min(general, character or 1), key)
+            self.assertEqual(local_tagger('mine', key).floor, tagger.floor)
+
     def test_setting_for_the_categories(self):
         shared.opts.tagger_skip_categories = 'Copyright, character'
         tags = self.tagger.interrogate(Image.new('RGB', (8, 8)))[1]
@@ -220,6 +303,64 @@ class PredictTest(unittest.TestCase):
             [self.tagger.preprocess(image) for image in images])
         self.assertLess(results[0][1]['1girl'], results[1][1]['1girl'])
         self.assertEqual(results[0], self.tagger.interrogate(images[0]))
+
+
+
+@unittest.skipIf(onnx is None, 'needs the onnx and onnxruntime packages')
+class ExternalDataTest(unittest.TestCase):
+    """ CL Tagger v2 has its weights in a file next to the model file. The
+    cache of HuggingFace has links for both, to files with other names. """
+
+    def setUp(self):
+        it_module.use_cpu = True
+        self.tmp = tempfile.TemporaryDirectory()  # pylint: disable=R1732
+        root = Path(self.tmp.name)
+        graph = helper.make_graph(
+            [helper.make_node('Add', ['input', 'weights'], ['output'])],
+            'stand-in',
+            [helper.make_tensor_value_info('input', TensorProto.FLOAT, [4])],
+            [helper.make_tensor_value_info('output', TensorProto.FLOAT, [4])],
+            [numpy_helper.from_array(
+                np.arange(4, dtype=np.float32), 'weights')])
+        model = helper.make_model(
+            graph, opset_imports=[helper.make_opsetid('', 13)])
+        model.ir_version = 8
+        self.plain = root / 'plain'
+        self.plain.mkdir()
+        onnx.save_model(model, str(self.plain / 'model.onnx'),
+                        save_as_external_data=True,
+                        location='model.onnx.data', size_threshold=0)
+        self.root = root
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_model(self, path: Path) -> list:
+        session, _ = it_module.create_session(str(path))
+        output = session.run(None, {'input': np.ones(4, np.float32)})[0]
+        del session
+        return output.tolist()
+
+    def test_files_next_to_each_other(self):
+        self.assertTrue((self.plain / 'model.onnx.data').is_file())
+        self.assertEqual(self.run_model(self.plain / 'model.onnx'),
+                         [1, 2, 3, 4])
+
+    def test_links_of_the_cache(self):
+        blobs = self.root / 'blobs'
+        snapshot = self.root / 'snapshots' / 'abc' / 'v2'
+        blobs.mkdir()
+        snapshot.mkdir(parents=True)
+        for number, name in enumerate(('model.onnx', 'model.onnx.data')):
+            blob = blobs / f'0123abc{number}'
+            (self.plain / name).rename(blob)
+            try:
+                (snapshot / name).symlink_to(
+                    Path('..', '..', '..', 'blobs', blob.name))
+            except OSError:
+                self.skipTest('no links on this computer')
+        self.assertEqual(self.run_model(snapshot / 'model.onnx'),
+                         [1, 2, 3, 4])
 
 
 if __name__ == '__main__':

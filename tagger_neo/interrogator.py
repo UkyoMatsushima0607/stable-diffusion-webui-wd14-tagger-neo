@@ -1,4 +1,5 @@
 """ Interrogator class and subclasses for tagger """
+import csv
 import os
 import sys
 from collections import deque
@@ -7,16 +8,16 @@ from concurrent.futures import ThreadPoolExecutor
 from re import match as re_match
 from threading import Lock
 from typing import Tuple, List, Dict, Set, Optional
-from pandas import read_csv
 from PIL import Image, UnidentifiedImageError
-from numpy import asarray, float32, ndarray, stack
+from numpy import (
+    array, asarray, ascontiguousarray, float32, float64, ndarray, stack)
 from tqdm import tqdm
 from huggingface_hub import hf_hub_download
 
 from modules import shared
 from tagger_neo import settings  # pylint: disable=import-error
 from tagger_neo.uiset import (  # pylint: disable=import-error
-    BatchItem, Confidences, Entry, IOData, Session, above_floor)
+    CONFIDENCE_FLOOR, BatchItem, Confidences, Entry, IOData, Session)
 from . import dbimutils  # pylint: disable=import-error # noqa
 
 Its = settings.InterrogatorSettings
@@ -109,6 +110,11 @@ class Interrogator:
     # character tags. None where there is none, or nothing is known.
     thresholds: Optional[Tuple[float, Optional[float]]] = None
 
+    # Tags with less confidence than this are not kept: not in the result
+    # and not in db.json. Some models give every tag they know 0.05 or
+    # more, and have a higher one.
+    floor = CONFIDENCE_FLOOR
+
     def __init__(self, name: str) -> None:
         self.name = name
         self.model = None
@@ -132,28 +138,46 @@ class Interrogator:
         """ an image as the model wants it, without the batch dimension """
         raise NotImplementedError()
 
-    def predict(self, batch: ndarray) -> List[Confidences]:
-        """ run the model on preprocessed images """
+    def predict(self, batch: ndarray, floor=0.0) -> List[Confidences]:
+        """ run the model on preprocessed images; tags with a confidence
+        below the floor are left out """
         raise NotImplementedError()
 
-    def predict_all(self, arrays: List[ndarray]) -> List[Confidences]:
+    @staticmethod
+    def pick(row: ndarray, rows: ndarray, names: ndarray,
+             floor: float) -> Dict[str, float]:
+        """ {name: confidence} of these rows of the output for one image.
+        Some models have a hundred thousand tags, of which a few dozen say
+        something about an image: they are left out here, before there is
+        a name and a python float for each. """
+        values = row[rows]
+        if floor > 0:
+            keep = values >= floor
+            values = values[keep]
+            names = names[keep]
+        # plain python floats: numpy scalars can not be written to db.json
+        return dict(zip(names.tolist(), values.tolist()))
+
+    def predict_all(self, arrays: List[ndarray], floor=0.0
+                    ) -> List[Confidences]:
         """ predict(), that falls back to one image at a time """
         if len(arrays) > 1 and not self.single_only:
             # the last images of a directory, filled up to a whole batch: a
             # model that gets the same number each time needs less memory
             fill = [arrays[-1]] * (self.batch_size() - len(arrays))
             try:
-                return self.predict(stack(arrays + fill))[:len(arrays)]
+                return self.predict(
+                    stack(arrays + fill), floor)[:len(arrays)]
             except Exception as err:  # pylint: disable=broad-except
                 print(f'WD14 tagger: {self.name} failed on {len(arrays)} '
                       f'images at once, continuing one by one: {err}')
                 self.single_only = True
-        return [self.predict(stack([x]))[0] for x in arrays]
+        return [self.predict(stack([x]), floor)[0] for x in arrays]
 
-    def interrogate(self, image: Image) -> Confidences:
-        """ the confidences of all ratings and tags for one image """
+    def interrogate(self, image: Image, floor=0.0) -> Confidences:
+        """ the confidences of the ratings and tags for one image """
         self.ensure_loaded()
-        return self.predict(stack([self.preprocess(image)]))[0]
+        return self.predict(stack([self.preprocess(image)]), floor)[0]
 
     def load_tags(self) -> None:
         """ load the tag names; cheap, and enough to filter cached results """
@@ -209,7 +233,7 @@ class Interrogator:
         key = (IOData.get_bytes_hash(image.tobytes()), self.name)
         result = query.cached_single(key)
         if result is None:
-            result = above_floor(self.interrogate(image))
+            result = self.interrogate(image, self.floor)
             query.store_single(key, result)
             if session.unload_after:
                 self.unload()
@@ -291,9 +315,9 @@ class Interrogator:
             def flush() -> None:
                 if not waiting:
                     return
-                results = self.predict_all([x[2] for x in waiting])
+                results = self.predict_all([x[2] for x in waiting],
+                                           self.floor)
                 for (item, digest, _), result in zip(waiting, results):
-                    result = above_floor(result)
                     query.store(digest, self.name, result)
                     add(item, digest, result)
                 advance(len(waiting))
@@ -368,9 +392,12 @@ class WaifuDiffusionInterrogator(Interrogator):
         self.local_model = None
         self.local_tags = None
         self.is_hf = is_hf
-        # row numbers in self.tags of the ratings, and names of characters
-        self.rating_rows: Optional[Set[int]] = None
-        self.names: List[str] = []
+        # the outputs of the model that are ratings and those that are tags,
+        # with their names
+        self.rating_rows: Optional[ndarray] = None
+        self.tag_rows: Optional[ndarray] = None
+        self.rating_names: Optional[ndarray] = None
+        self.tag_names: Optional[ndarray] = None
         self.characters: Set[str] = set()
 
     def download(self, filename: str) -> str:
@@ -387,19 +414,23 @@ class WaifuDiffusionInterrogator(Interrogator):
         else:
             tags_path = self.local_tags
 
-        self.tags = read_csv(tags_path)
-        self.names = [str(x) for x in self.tags['name'].tolist()]
-        if 'category' in self.tags:
-            category = self.tags['category'].tolist()
-            self.rating_rows = {i for i, c in enumerate(category)
-                                if c == CATEGORY_RATING}
-            self.characters = {n for n, c in zip(self.names, category)
-                               if c == CATEGORY_CHARACTER}
+        with open(tags_path, encoding='utf-8', newline='') as file:
+            self.tags = list(csv.DictReader(file))
+        names = [row['name'] for row in self.tags]
+        if self.tags and 'category' in self.tags[0]:
+            category = [int(row['category']) for row in self.tags]
         else:
             # first 4 items are for rating (general, sensitive, questionable,
             # explicit)
-            self.rating_rows = set(range(4))
-            self.characters = set()
+            category = [CATEGORY_RATING] * 4 + [0] * (len(names) - 4)
+        is_rating = array(category) == CATEGORY_RATING
+        self.rating_rows = is_rating.nonzero()[0]
+        self.tag_rows = (~is_rating).nonzero()[0]
+        # object arrays, so that the names stay python strings
+        self.rating_names = array(names, dtype=object)[self.rating_rows]
+        self.tag_names = array(names, dtype=object)[self.tag_rows]
+        self.characters = {n for n, c in zip(names, category)
+                           if c == CATEGORY_CHARACTER}
 
     def character_tags(self) -> Set[str]:
         return self.characters
@@ -429,39 +460,23 @@ class WaifuDiffusionInterrogator(Interrogator):
         return max(1, int(getattr(shared.opts, 'tagger_batch_size', 1)))
 
     def preprocess(self, image: Image) -> ndarray:
-        # code for converting the image and running the model is taken from the
-        # link below. thanks, SmilingWolf!
-        # https://huggingface.co/spaces/SmilingWolf/wd-v1-4-tags/blob/main/app.py
-
-        # convert an image to fit the model
+        # As the demo of the models does. Thanks, SmilingWolf!
+        # https://huggingface.co/spaces/SmilingWolf/wd-tagger/blob/main/app.py
         _, height, _, _ = self.model.get_inputs()[0].shape
 
         # alpha to white
         image = dbimutils.fill_transparent(image)
+        image = dbimutils.pad_to_square(image)
+        if image.size != (height, height):
+            image = image.resize((height, height), Image.Resampling.BICUBIC)
 
-        image = asarray(image)
-        # PIL RGB to OpenCV BGR
-        image = image[:, :, ::-1]
+        # the models want blue, green, red and values from 0 to 255
+        return ascontiguousarray(asarray(image, dtype=float32)[:, :, ::-1])
 
-        image = dbimutils.make_square(image, height)
-        image = dbimutils.smart_resize(image, height)
-        return image.astype(float32)
-
-    def predict(self, batch: ndarray) -> List[Confidences]:
+    def predict(self, batch: ndarray, floor=0.0) -> List[Confidences]:
         input_name = self.model.get_inputs()[0].name
         label_name = self.model.get_outputs()[0].name
         confidences = self.model.run([label_name], {input_name: batch})[0]
-
-        results = []
-        # plain python floats: numpy scalars can not be written to db.json
-        for row in confidences.tolist():
-            ratings = {}
-            tags = {}
-            for i, (name, conf) in enumerate(zip(self.names, row)):
-                if i in self.rating_rows:
-                    ratings[name] = conf
-                else:
-                    tags[name] = conf
-            results.append((ratings, tags))
-
-        return results
+        return [(self.pick(row, self.rating_rows, self.rating_names, 0.0),
+                 self.pick(row, self.tag_rows, self.tag_names, floor))
+                for row in confidences.astype(float64)]
