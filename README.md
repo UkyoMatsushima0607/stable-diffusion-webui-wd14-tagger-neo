@@ -42,6 +42,8 @@ In the *Batch from directory* tab, enter the directory and press *Interrogate*. 
 
 With *Save to tags files* ticked, a `.txt` file with the tags is written for every image, next to the image or under *Output directory* if you fill that in. The shown result is the average over all images. Images that look like duplicates are listed in the *Gallery* tab.
 
+The images are read and resized in several threads, and the WD v3 models get several images at once (8, see the *Settings* tab). On an RTX 4090 that took 200 images of about a megapixel from 12 to about 100 images per second with WD EVA02 Large v3.
+
 ### Settings on the tab
 
 Every setting is read when you press an *Interrogate* button, so what you see on screen is what is used.
@@ -49,11 +51,13 @@ Every setting is read when you press an *Interrogate* button, so what you see on
 | Setting | What it does |
 | --- | --- |
 | Interrogator | The model. The list is ordered best first; local models come last. |
-| Weight threshold | A tag needs at least this confidence. |
+| Weight threshold | A tag needs at least this confidence. At `1` no general tags are returned, which leaves the character tags. |
 | Character tag threshold | The same for tags that name a character, which need more confidence to be right. At `1` no character tags are returned. Only the WD models know which tags are characters. |
 | Min tag fraction in batch and interrogations | With several images or combined interrogations: the part of them in which a tag must pass the threshold. |
 | Combine interrogations | Add the next interrogation to the result instead of replacing it, to combine models or images. |
 | Unload model after running | Free the memory of the model after each interrogation. |
+| Character tags first | Put the character tags in front of the other tags, in the *Tags* box and in the tags files. |
+| Add the rating as a tag | Add the most likely rating (`general`, `sensitive`, `questionable` or `explicit`) as the last tag, in the *Tags* box and in the tags files. |
 | Additional tags | Always added, in front. |
 | Keep tag | Tags that are included whatever their confidence. Plain text. |
 | Exclude tag | Tags that are never included. Regular expressions, matched against the whole tag, ignoring case. |
@@ -69,6 +73,7 @@ Under *Settings* -> *Tagger*:
 | --- | --- |
 | Tag file output format. `[name]`, `[extension]`, `[hash:<algorithm>]` and `[output_extension]` are replaced. | `[name].[output_extension]` |
 | Maximum number of tags to be shown in the UI | 100 |
+| Images the model is given at once, for a directory of images. Only the WD v3 models take more than one; lower it if the GPU runs out of memory. | 8 |
 | Glob recursively with input directory pattern | on |
 | Auto load and save JSON database: keeps the confidences of a batch in a `db.json` in its output directory, so that a later run does not need the model again | off |
 | Store images in database | off |
@@ -206,6 +211,8 @@ Added:
 - The WD v3 models.
 - The *Tags* box with a copy button.
 - `character_threshold` in the API.
+- A directory of images is processed several images at a time.
+- *Character tags first* and *Add the rating as a tag*.
 
 ## Credits
 

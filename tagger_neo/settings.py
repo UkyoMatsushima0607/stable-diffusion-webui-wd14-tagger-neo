@@ -46,6 +46,18 @@ def on_ui_settings():
         ),
     )
     shared.opts.add_option(
+        key='tagger_batch_size',
+        info=shared.OptionInfo(
+            8.0,
+            label='Images the model is given at once, for a directory of '
+                  'images (WD v3 models; lower it if the GPU runs out of '
+                  'memory)',
+            section=section,
+            component=slider_wrapper,
+            component_args={"minimum": 1.0, "maximum": 64.0, "step": 1.0},
+        ),
+    )
+    shared.opts.add_option(
         key='tagger_batch_recursive',
         info=shared.OptionInfo(
             True,

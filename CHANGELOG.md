@@ -18,6 +18,12 @@ Other changes:
 - A Tags box with a copy button.
 - The settings of the tab are read when you interrogate.
 - Any folder in models/TaggerOnnx is a local model.
+- A directory of images is read in several threads and handed to the WD v3
+  models several images at a time.
+- Character tags first and the rating as a tag, in the tags box and the tags
+  files. A weight threshold of 1 leaves only the character tags.
+- Identical images in a directory each get their tags file again when the
+  results come from an earlier run.
 
 Everything below is the changelog of the original extension.
 

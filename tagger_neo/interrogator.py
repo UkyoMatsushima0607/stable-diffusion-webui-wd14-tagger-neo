@@ -2,11 +2,14 @@
 import os
 import sys
 import json
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from re import match as re_match
+from threading import Lock
 from typing import Tuple, List, Dict, Set, Optional
 from pandas import read_csv
 from PIL import Image, UnidentifiedImageError
-from numpy import asarray, float32, expand_dims, exp
+from numpy import asarray, float32, exp, ndarray, stack
 from tqdm import tqdm
 from huggingface_hub import hf_hub_download
 
@@ -20,6 +23,15 @@ Its = settings.InterrogatorSettings
 # categories in the selected_tags.csv of the WD taggers
 CATEGORY_CHARACTER = 4
 CATEGORY_RATING = 9
+
+# what an interrogator returns for one image
+Confidences = Tuple[
+    Dict[str, float],  # rating confidences
+    Dict[str, float]  # tag confidences
+]
+
+# threads that read and resize the images of a batch, next to the model
+PREPARE_THREADS = min(8, os.cpu_count() or 1)
 
 # select a device to process
 # Forge Neo has no --use-cpu option, so it may be absent
@@ -110,6 +122,44 @@ class Interrogator:
         self.name = name
         self.model = None
         self.tags = None
+        self.load_lock = Lock()
+        # set when the model turned out not to take several images at once
+        self.single_only = False
+
+    def ensure_loaded(self) -> None:
+        """ load the model if needed; the threads that prepare the images of
+        a batch all ask for it """
+        with self.load_lock:
+            if self.model is None:
+                self.load()
+
+    def batch_size(self) -> int:
+        """ the number of images the model is given at once """
+        return 1
+
+    def preprocess(self, image: Image) -> ndarray:
+        """ an image as the model wants it, without the batch dimension """
+        raise NotImplementedError()
+
+    def predict(self, batch: ndarray) -> List[Confidences]:
+        """ run the model on preprocessed images """
+        raise NotImplementedError()
+
+    def predict_all(self, arrays: List[ndarray]) -> List[Confidences]:
+        """ predict(), that falls back to one image at a time """
+        if len(arrays) > 1 and not self.single_only:
+            try:
+                return self.predict(stack(arrays))
+            except Exception as err:  # pylint: disable=broad-except
+                print(f'WD14 tagger: {self.name} failed on {len(arrays)} '
+                      f'images at once, continuing one by one: {err}')
+                self.single_only = True
+        return [self.predict(stack([x]))[0] for x in arrays]
+
+    def interrogate(self, image: Image) -> Confidences:
+        """ the confidences of all ratings and tags for one image """
+        self.ensure_loaded()
+        return self.predict(stack([self.preprocess(image)]))[0]
 
     def load_tags(self) -> None:
         """ load the tag names; cheap, and enough to filter cached results """
@@ -168,74 +218,132 @@ class Interrogator:
 
         Interrogator.output = QData.finalize(count)
 
-    def batch_interrogate_image(self, index: int) -> None:
-        # if outputpath is '', no tags file will be written
-        if len(IOData.paths[index]) == 5:
-            path, out_path, output_dir, image_hash, image = IOData.paths[index]
-        elif len(IOData.paths[index]) == 4:
-            path, out_path, output_dir, image_hash = IOData.paths[index]
-            image = Interrogator.load_image(path)
-            # should work, we queried before to get the image_hash
-        else:
-            path, out_path, output_dir = IOData.paths[index]
-            image = Interrogator.load_image(path)
+    def prepare_image(self, index: int) -> Optional[Tuple[str, ndarray]]:
+        """ everything for an image of a batch that does not need the model:
+        read it, hash it and, if it was not interrogated before, preprocess
+        it. Runs in a worker thread. Returns None if it can not be read. """
+        entry = IOData.paths[index]
+        path = entry[0]
+        image = None
+        try:
+            if len(entry) > 3:
+                # known from an earlier run over the same files
+                image_hash = entry[3]
+                if len(entry) > 4:
+                    image = entry[4]
+            else:
+                image = Interrogator.load_image(path)
+                if image is None:
+                    return None
+
+                image_hash = IOData.get_bytes_hash(image.tobytes())
+                # if outputpath is '', no tags file will be written
+                output_dir = entry[2]
+                if output_dir:
+                    output_dir.mkdir(0o755, True, True)
+                    # next iteration we don't need to create the directory
+                    entry[2] = ''
+                entry.append(image_hash)
+                if getattr(shared.opts, 'tagger_store_images', False):
+                    entry.append(image)
+
+            if image_hash + self.name in QData.query:
+                # this file was already queried for this interrogator.
+                return image_hash, None
+
             if image is None:
-                return
-
-            image_hash = IOData.get_bytes_hash(image.tobytes())
-            IOData.paths[index].append(image_hash)
-            if getattr(shared.opts, 'tagger_store_images', False):
-                IOData.paths[index].append(image)
-
-            if output_dir:
-                output_dir.mkdir(0o755, True, True)
-                # next iteration we don't need to create the directory
-                IOData.paths[index][2] = ''
-        QData.image_dups[image_hash].add(path)
-
-        abspath = str(path.absolute())
-        fi_key = image_hash + self.name
-
-        if fi_key in QData.query:
-            # this file was already queried for this interrogator.
-            i = QData.get_index(fi_key, abspath)
-            # this file was already queried and stored
-            QData.in_db[i] = (abspath, out_path, '', {}, {})
-        else:
-            data = (abspath, out_path, fi_key) + self.interrogate(image)
-            # also the tags can indicate that the image is a duplicate
-            no_floats = sorted(filter(lambda x: not isinstance(x[0], float),
-                                      data[3].items()), key=lambda x: x[0])
-            sorted_tags = ','.join(f'({k},{v:.1f})' for (k, v) in no_floats)
-            QData.image_dups[sorted_tags].add(abspath)
-            QData.apply_filters(data)
-            QData.had_new = True
+                image = Interrogator.load_image(path)
+                if image is None:
+                    return None
+            self.ensure_loaded()
+            return image_hash, self.preprocess(image)
+        except OSError as err:
+            # truncated or otherwise broken image files
+            print(f'{path} could not be read: {err}')
+            return None
 
     def batch_interrogate(self) -> None:
-        """ Interrogate all images in the input list """
+        """ Interrogate all images in the input list. Worker threads read and
+        resize the images, this thread hands them to the model several at a
+        time and stores the results in the order of the list. """
         QData.clear(1 - Interrogator.input["cumulative"])
         self.prepare_filters()
 
         verb = getattr(shared.opts, 'tagger_verbose', True)
         count = len(QData.query)
+        total = len(IOData.paths)
 
-        for i in tqdm(range(len(IOData.paths)), disable=verb, desc='Tags'):
-            self.batch_interrogate_image(i)
+        # images waiting for the model: (path, tags file, key, array)
+        waiting = []
+
+        with ThreadPoolExecutor(PREPARE_THREADS) as pool, \
+                tqdm(total=total, disable=verb, desc='Tags') as progress:
+
+            def flush() -> None:
+                if not waiting:
+                    return
+                results = self.predict_all([x[3] for x in waiting])
+                for (abspath, out_path, fi_key, _), result in \
+                        zip(waiting, results):
+                    data = (abspath, out_path, fi_key) + result
+                    # also the tags can indicate that the image is a duplicate
+                    no_floats = sorted(
+                        filter(lambda x: not isinstance(x[0], float),
+                               data[3].items()), key=lambda x: x[0])
+                    sorted_tags = ','.join(
+                        f'({k},{v:.1f})' for (k, v) in no_floats)
+                    QData.image_dups[sorted_tags].add(abspath)
+                    QData.apply_filters(data)
+                    QData.had_new = True
+                progress.update(len(waiting))
+                waiting.clear()
+
+            prepared = deque()
+            submitted = 0
+            while True:
+                # stay ahead of the model, without holding all images of a
+                # large directory in memory
+                ahead = PREPARE_THREADS + 2 * self.batch_size()
+                while submitted < total and len(prepared) < ahead:
+                    prepared.append((submitted, pool.submit(
+                        self.prepare_image, submitted)))
+                    submitted += 1
+                if not prepared:
+                    break
+
+                index, future = prepared.popleft()
+                got = future.result()
+                if got is None:
+                    progress.update(1)
+                    continue
+
+                image_hash, array = got
+                path, out_path = IOData.paths[index][:2]
+                QData.image_dups[image_hash].add(path)
+                abspath = str(path.absolute())
+                fi_key = image_hash + self.name
+
+                if any(x[2] == fi_key for x in waiting):
+                    # the same image twice: store the first one, so that
+                    # this one is found below
+                    flush()
+
+                if fi_key in QData.query:
+                    # this file was already queried and stored
+                    i = QData.get_index(fi_key, abspath)
+                    QData.in_db[(i, abspath)] = (abspath, out_path, '', {}, {})
+                    progress.update(1)
+                else:
+                    waiting.append((abspath, out_path, fi_key, array))
+                    if len(waiting) >= self.batch_size():
+                        flush()
+            flush()
 
         if Interrogator.input["unload_after"]:
             self.unload()
 
         count = len(QData.query) - count
         Interrogator.output = QData.finalize_batch(count)
-
-    def interrogate(
-        self,
-        image: Image
-    ) -> Tuple[
-        Dict[str, float],  # rating confidences
-        Dict[str, float]  # tag confidences
-    ]:
-        raise NotImplementedError()
 
 
 class WaifuDiffusionInterrogator(Interrogator):
@@ -257,6 +365,7 @@ class WaifuDiffusionInterrogator(Interrogator):
         self.is_hf = is_hf
         # row numbers in self.tags of the ratings, and names of characters
         self.rating_rows: Optional[Set[int]] = None
+        self.names: List[str] = []
         self.characters: Set[str] = set()
 
     def download(self, filename: str) -> str:
@@ -274,13 +383,13 @@ class WaifuDiffusionInterrogator(Interrogator):
             tags_path = self.local_tags
 
         self.tags = read_csv(tags_path)
+        self.names = [str(x) for x in self.tags['name'].tolist()]
         if 'category' in self.tags:
             category = self.tags['category'].tolist()
             self.rating_rows = {i for i, c in enumerate(category)
                                 if c == CATEGORY_RATING}
-            self.characters = {
-                str(n) for n, c in zip(self.tags['name'].tolist(), category)
-                if c == CATEGORY_CHARACTER}
+            self.characters = {n for n, c in zip(self.names, category)
+                               if c == CATEGORY_CHARACTER}
         else:
             # first 4 items are for rating (general, sensitive, questionable,
             # explicit)
@@ -305,17 +414,16 @@ class WaifuDiffusionInterrogator(Interrogator):
         print(f'Loaded {self.name} model from '
               f'{self.repo_id or model_path} ({device})')
 
-    def interrogate(
-        self,
-        image: Image
-    ) -> Tuple[
-        Dict[str, float],  # rating confidences
-        Dict[str, float]  # tag confidences
-    ]:
-        # init model
-        if self.model is None:
-            self.load()
+    def batch_size(self) -> int:
+        if self.single_only:
+            return 1
+        if self.model is not None and \
+                isinstance(self.model.get_inputs()[0].shape[0], int):
+            # the v2 models take one image, the v3 models any number
+            return 1
+        return max(1, int(getattr(shared.opts, 'tagger_batch_size', 8)))
 
+    def preprocess(self, image: Image) -> ndarray:
         # code for converting the image and running the model is taken from the
         # link below. thanks, SmilingWolf!
         # https://huggingface.co/spaces/SmilingWolf/wd-v1-4-tags/blob/main/app.py
@@ -332,25 +440,26 @@ class WaifuDiffusionInterrogator(Interrogator):
 
         image = dbimutils.make_square(image, height)
         image = dbimutils.smart_resize(image, height)
-        image = image.astype(float32)
-        image = expand_dims(image, 0)
+        return image.astype(float32)
 
-        # evaluate model
+    def predict(self, batch: ndarray) -> List[Confidences]:
         input_name = self.model.get_inputs()[0].name
         label_name = self.model.get_outputs()[0].name
-        confidences = self.model.run([label_name], {input_name: image})[0]
+        confidences = self.model.run([label_name], {input_name: batch})[0]
 
-        ratings = {}
-        tags = {}
+        results = []
         # plain python floats: numpy scalars can not be written to db.json
-        for i, (name, conf) in enumerate(zip(self.tags['name'].tolist(),
-                                             confidences[0])):
-            if i in self.rating_rows:
-                ratings[name] = float(conf)
-            else:
-                tags[name] = float(conf)
+        for row in confidences.tolist():
+            ratings = {}
+            tags = {}
+            for i, (name, conf) in enumerate(zip(self.names, row)):
+                if i in self.rating_rows:
+                    ratings[name] = conf
+                else:
+                    tags[name] = conf
+            results.append((ratings, tags))
 
-        return ratings, tags
+        return results
 
 
 class MLDanbooruInterrogator(Interrogator):
@@ -390,32 +499,23 @@ class MLDanbooruInterrogator(Interrogator):
         self.model, device = create_session(model_path)
         print(f'Loaded {self.name} model from {model_path} ({device})')
 
-    def interrogate(
-        self,
-        image: Image
-    ) -> Tuple[
-        Dict[str, float],  # rating confidents
-        Dict[str, float]  # tag confidents
-    ]:
-        # init model
-        if self.model is None:
-            self.load()
-
+    def preprocess(self, image: Image) -> ndarray:
+        # the size depends on the aspect ratio of the image, which is why
+        # this model gets one image at a time
         image = dbimutils.fill_transparent(image)
         image = dbimutils.resize(image, 448)  # TODO CUSTOMIZE
 
         x = asarray(image, dtype=float32) / 255
-        # HWC -> 1CHW
-        x = x.transpose((2, 0, 1))
-        x = expand_dims(x, 0)
+        # HWC -> CHW
+        return x.transpose((2, 0, 1))
 
+    def predict(self, batch: ndarray) -> List[Confidences]:
         input_ = self.model.get_inputs()[0]
         output = self.model.get_outputs()[0]
         # evaluate model
-        y, = self.model.run([output.name], {input_.name: x})
+        y, = self.model.run([output.name], {input_.name: batch})
 
-        # Softmax
+        # Sigmoid
         y = 1 / (1 + exp(-y))
 
-        tags = {tag: float(conf) for tag, conf in zip(self.tags, y.flatten())}
-        return {}, tags
+        return [({}, dict(zip(self.tags, row))) for row in y.tolist()]

@@ -53,7 +53,8 @@ def unload_interrogators() -> Tuple[str]:
 
 def apply_settings(
     threshold: float, char_threshold: float, tag_frac_threshold: float,
-    cumulative: bool, unload_after: bool, *tag_inputs
+    cumulative: bool, unload_after: bool, char_first: bool, add_rating: bool,
+    *tag_inputs
 ) -> None:
     """ Everything that determines the result is handed over with each
     interrogation, the server keeps no copy that could differ from what is
@@ -62,6 +63,7 @@ def apply_settings(
     It.input["unload_after"] = bool(unload_after)
     QData.update_settings(
         threshold, char_threshold, tag_frac_threshold,
+        char_first, add_rating,
         dict(zip(TAG_INPUTS, (x or '' for x in tag_inputs)))
     )
 
@@ -148,7 +150,11 @@ def search_filter(filt: str) -> COMMON_OUTPUT:
     h_tags = ', '.join(tag_link(k, True) for k in tags.keys())
     h_lost = ', '.join(tag_link(k, False) for k in lost.keys())
 
-    return (', '.join(tags.keys()), h_tags, h_lost, ratings, tags, lost, info)
+    text = list(tags.keys())
+    if QData.rating_tag:
+        text.append(QData.rating_tag)
+
+    return (', '.join(text), h_tags, h_lost, ratings, tags, lost, info)
 
 
 def move_selection(filt: str, current: str, is_rex: bool) -> Tuple[str, str]:
@@ -301,6 +307,7 @@ def on_ui_tabs():
                         threshold = utils.preset.component(
                             gr.Slider,
                             label='Weight threshold',
+                            info='1 = no general tags',
                             minimum=0,
                             maximum=1,
                             value=QData.threshold
@@ -309,6 +316,7 @@ def on_ui_tabs():
                             gr.Slider,
                             label='Character tag threshold (1 = no '
                                   'character tags)',
+                            info='only the WD models know these',
                             minimum=0,
                             maximum=1,
                             value=QData.char_threshold
@@ -331,6 +339,17 @@ def on_ui_tabs():
                         unload_after = utils.preset.component(
                             gr.Checkbox,
                             label='Unload model after running',
+                            value=False
+                        )
+                    with gr.Row(variant='compact'):
+                        char_first = utils.preset.component(
+                            gr.Checkbox,
+                            label='Character tags first',
+                            value=False
+                        )
+                        add_rating = utils.preset.component(
+                            gr.Checkbox,
+                            label='Add the rating as a tag',
                             value=False
                         )
                     with gr.Row(variant='compact'):
@@ -472,7 +491,7 @@ def on_ui_tabs():
         # interrogation events; the order of settings is that of the
         # arguments of apply_settings()
         settings = [threshold, char_threshold, tag_frac_threshold,
-                    cumulative, unload_after] + \
+                    cumulative, unload_after, char_first, add_rating] + \
                    [tag_input[tag] for tag in TAG_INPUTS]
         common_input = [interrogator, tag_search_selection] + settings
 

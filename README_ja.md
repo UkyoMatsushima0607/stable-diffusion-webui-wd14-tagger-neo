@@ -42,6 +42,8 @@
 
 *Save to tags files* にチェックがあると、画像ごとにタグを書いた `.txt` ファイルを作ります。保存先は画像と同じ場所か、*Output directory* を入力していればその下です。画面に出る結果は全画像の平均です。重複とみられる画像は *Gallery* タブに並びます。
 
+画像の読み込みと縮小は複数のスレッドで行い、WD v3 モデルには複数枚（8枚、*Settings* タブで変更可）をまとめて渡します。RTX 4090 と WD EVA02 Large v3 で約100万画素の画像200枚を処理したところ、毎秒12枚から約100枚になりました。
+
 ### タブ上の設定
 
 すべての設定は *Interrogate* ボタンを押した時点で読み取ります。画面に表示されている値がそのまま使われます。
@@ -49,11 +51,13 @@
 | 設定 | 内容 |
 | --- | --- |
 | Interrogator | 使うモデル。一覧は精度の高い順で、ローカルモデルは末尾に並びます。 |
-| Weight threshold | タグを採用する信頼度の下限。 |
+| Weight threshold | タグを採用する信頼度の下限。`1` にすると一般タグを一切出さず、キャラクタータグだけが残ります。 |
 | Character tag threshold | キャラクター名のタグ用の下限。キャラクター名は高い信頼度がないと誤りやすいため、別に設定します。`1` にするとキャラクタータグを一切出しません。どのタグがキャラクターかを区別できるのは WD 系モデルだけです。 |
 | Min tag fraction in batch and interrogations | 複数の画像、または解析を合算したときに、タグがしきい値を超えている必要がある割合。 |
 | Combine interrogations | 次の解析結果を置き換えずに合算します。複数のモデルや画像を組み合わせるときに使います。 |
 | Unload model after running | 解析のたびにモデルのメモリを解放します。 |
+| Character tags first | キャラクタータグをほかのタグより前に並べます。*Tags* 欄とタグファイルの両方に効きます。 |
+| Add the rating as a tag | 最も確からしい rating（`general`、`sensitive`、`questionable`、`explicit` のいずれか）を最後のタグとして加えます。*Tags* 欄とタグファイルの両方に効きます。 |
 | Additional tags | 常に先頭に追加するタグ。 |
 | Keep tag | 信頼度にかかわらず採用するタグ。通常の文字列です。 |
 | Exclude tag | 採用しないタグ。正規表現で、タグ全体に対して大文字小文字を区別せずに照合します。 |
@@ -69,6 +73,7 @@
 | --- | --- |
 | Tag file output format: タグファイルの名前。`[name]`、`[extension]`、`[hash:<アルゴリズム>]`、`[output_extension]` が置き換えられます。 | `[name].[output_extension]` |
 | Maximum number of tags to be shown in the UI: 画面に表示するタグの最大数 | 100 |
+| Images the model is given at once: フォルダの一括解析でモデルに一度に渡す枚数。複数枚を受け取れるのは WD v3 モデルだけです。GPU のメモリが足りなくなる場合は下げてください。 | 8 |
 | Glob recursively with input directory pattern: 入力パターンを再帰的に展開する | オン |
 | Auto load and save JSON database: 一括解析の信頼度を出力先の `db.json` に保存し、次回はモデルを動かさずに済ませる | オフ |
 | Store images in database: 画像をデータベースに保持する | オフ |
@@ -206,6 +211,8 @@ Forge Neo で動かすための変更:
 - WD v3 モデル。
 - コピーボタン付きの *Tags* 欄。
 - API の `character_threshold`。
+- フォルダの一括解析で複数枚をまとめて処理。
+- *Character tags first* と *Add the rating as a tag*。
 
 ## クレジット
 

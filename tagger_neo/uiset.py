@@ -196,6 +196,14 @@ class QData:
     # tags that name a character need more confidence than general tags
     char_threshold = 0.85
     character_tags: Set[str] = set()
+    # the character tags as they are shown, after correct_tag()
+    character_shown: Set[str] = set()
+    # character tags before the other tags, in the tags box and tags files
+    char_first = False
+    # the most likely rating as the last tag
+    add_rating = False
+    rating_tag = ''
+    file_ratings: Dict[Path, Tuple[str, float]] = {}
     tag_frac_threshold = 0.05
     count_threshold = 100
 
@@ -208,6 +216,8 @@ class QData:
     ratings = defaultdict(float)
     tags = defaultdict(list)
     discarded_tags = defaultdict(list)
+    # results that were stored before, by (index in the db, path): identical
+    # images share an index, and each still gets its tags file
     in_db = {}
     for_tags_file = defaultdict(lambda: defaultdict(float))
 
@@ -218,13 +228,16 @@ class QData:
     @classmethod
     def update_settings(
         cls, threshold: float, char_threshold: float,
-        tag_frac_threshold: float, tag_inputs: Dict[str, str]
+        tag_frac_threshold: float, char_first: bool, add_rating: bool,
+        tag_inputs: Dict[str, str]
     ) -> None:
         """ take over the settings of the ui for the next interrogation.
         Everything is rebuilt, nothing is left from an earlier one. """
         cls.threshold = float(threshold)
         cls.char_threshold = float(char_threshold)
         cls.tag_frac_threshold = float(tag_frac_threshold)
+        cls.char_first = bool(char_first)
+        cls.add_rating = bool(add_rating)
         # read here so that a change in the settings tab applies right away
         cls.count_threshold = int(
             getattr(shared.opts, 'tagger_count_threshold', 100))
@@ -247,6 +260,9 @@ class QData:
         cls.discarded_tags.clear()
         cls.ratings.clear()
         cls.for_tags_file.clear()
+        cls.file_ratings.clear()
+        cls.character_shown.clear()
+        cls.rating_tag = ''
         if mode > 0:
             cls.in_db.clear()
             cls.image_dups.clear()
@@ -464,7 +480,7 @@ class QData:
                     if i == index:
                         data[j][ent] = val
 
-        QData.in_db[index] = ('', '', '') + data
+        QData.in_db[(index, '')] = ('', '', '') + data
 
     @classmethod
     def is_excluded(cls, ent: str) -> bool:
@@ -506,6 +522,8 @@ class QData:
             if fi_key != '':
                 cls.weighed[0][rating].append(val + index)
             cls.ratings[rating] += val
+        if ratings and data[1] != '':
+            cls.file_ratings[data[1]] = ratings[0]
 
         max_ct = cls.count_threshold - len(cls.add_tags)
         count = 0
@@ -520,13 +538,15 @@ class QData:
                 cls.weighed[1][tag].append(val + index)
 
             if count < max_ct:
-                threshold = cls.threshold
-                if tag in cls.character_tags:
-                    threshold = cls.char_threshold
-                    # at 1 none pass, not even a tag the model is sure of
-                    if threshold >= 1.0:
-                        threshold = 2.0
+                is_character = tag in cls.character_tags
+                threshold = cls.char_threshold if is_character \
+                    else cls.threshold
+                # at 1 none pass, not even a tag the model is sure of
+                if threshold >= 1.0:
+                    threshold = 2.0
                 tag = cls.correct_tag(tag)
+                if is_character:
+                    cls.character_shown.add(tag)
                 if tag not in cls.keep_tags:
                     if cls.is_excluded(tag) or val < threshold:
                         if tag not in cls.add_tags and \
@@ -557,12 +577,14 @@ class QData:
             cls.had_new = False
 
         # collect the weights per file/interrogation of the prior in db stored.
+        by_index = defaultdict(list)
+        for (i, _), got in cls.in_db.items():
+            by_index[i].append(got)
         for index in range(2):
             for ent, lst in cls.weighed[index].items():
                 for i, val in map(cls.get_i_wt, lst):
-                    if i not in cls.in_db:
-                        continue
-                    cls.in_db[i][3+index][ent] = val
+                    for got in by_index.get(i, ()):
+                        got[3+index][ent] = val
 
         # process the retrieved from db and add them to the stats
         for got in cls.in_db.values():
@@ -579,6 +601,20 @@ class QData:
     def sort_tags(tags: Dict[str, float]) -> List[Tuple[str, float]]:
         """ sort tags by value, return list of tuples """
         return sorted(tags.items(), key=lambda x: x[1], reverse=True)
+
+    @classmethod
+    def order_tags(cls, tags: List[Tuple[str, float]]
+                   ) -> List[Tuple[str, float]]:
+        """ the order for the tags box and the tags files: additional tags,
+        then character tags if those go first; the rest stays as it was """
+        if not cls.char_first:
+            return tags
+
+        def rank(item) -> int:
+            if item[0] in cls.add_tags:
+                return 0
+            return 1 if item[0] in cls.character_shown else 2
+        return sorted(tags, key=rank)
 
     @classmethod
     def get_image_dups(cls) -> List[str]:
@@ -626,10 +662,17 @@ class QData:
         for ent, val in cls.ratings.items():
             ratings[ent] = val / count
 
+        tags = dict(cls.order_tags(list(tags.items())))
+        cls.rating_tag = ''
+        if cls.add_rating and ratings:
+            cls.rating_tag = max(ratings.items(), key=lambda x: x[1])[0]
+
         weighted_tags_files = getattr(shared.opts,
                                       'tagger_weighted_tags_files', False)
         for file, remaining_tags in cls.for_tags_file.items():
-            sorted_tags = cls.sort_tags(remaining_tags)
+            sorted_tags = cls.order_tags(cls.sort_tags(remaining_tags))
+            if cls.add_rating and file in cls.file_ratings:
+                sorted_tags.append(cls.file_ratings[file])
             if weighted_tags_files:
                 sorted_tags = [f'({k}:{v})' for k, v in sorted_tags]
             else:
