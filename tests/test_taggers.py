@@ -65,11 +65,25 @@ class TagsTest(unittest.TestCase):
             ('year_2005', 'year'), ('general', 'rating'),
             ('1girl', 'general')])
 
+    def test_vocabulary(self):
+        data = {'idx_to_tag': {'0': 'long hair', '1': 'general',
+                               '2': 'hatsune miku', '3': '0 0'},
+                'tag_to_category': {'long hair': 'General',
+                                    'general': 'Rating',
+                                    'hatsune miku': 'Character'}}
+        # with underscores, as the tags of the other taggers
+        self.assertEqual(self.read(json.dumps(data), 'vocabulary'), [
+            ('long_hair', 'general'), ('general', 'rating'),
+            ('hatsune_miku', 'character'), ('0_0', 'general')])
+
     def test_the_taggers(self):
         for key, tagger in taggers().items():
             self.assertIn(tagger.spec.fit, ('pad', 'contain', 'stretch'), key)
             self.assertIn(tagger.spec.tags_format,
-                          ('lines', 'csv', 'cl', 'camie'), key)
+                          ('lines', 'csv', 'cl', 'camie', 'vocabulary'), key)
+            general, character = tagger.thresholds
+            self.assertTrue(0 < general < 1, key)
+            self.assertTrue(character is None or 0 < character < 1, key)
 
 
 class PreprocessTest(unittest.TestCase):

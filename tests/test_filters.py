@@ -106,7 +106,7 @@ class FilterTest(unittest.TestCase):
         shared.opts.tagger_count_threshold = 3
         _, _, tags, lost, _ = run(threshold=0)
         self.assertEqual(list(tags), ['1girl', 'hatsune miku', 'long hair'])
-        self.assertEqual(lost, {})
+        self.assertEqual(lost, {"jeanne d'arc (fate)": 0.5})
 
     def test_characters_first(self):
         tags = run(char_first=True, char_threshold=0.4, add='best')[2]
@@ -170,6 +170,11 @@ class TagsFileTest(unittest.TestCase):
         self.file.write_text('my own, tags', encoding='utf-8')
         self.assertEqual(self.write(EXISTING[0], exclude='outdoors'),
                          '1girl, long hair, smile (test), ^_^')
+
+    def test_the_maximum_is_for_the_screen(self):
+        shared.opts.tagger_count_threshold = 2
+        self.assertEqual(self.write(EXISTING[0]),
+                         '1girl, long hair, smile (test), ^_^, outdoors')
 
     def test_append(self):
         # the folder and the file are made if they are not there

@@ -84,7 +84,13 @@ def create_session(model_path: str):
         except Exception as err:  # pylint: disable=broad-except
             print(f'WD14 tagger: could not preload the CUDA dlls: {err}')
 
-    session = ort.InferenceSession(model_path, providers=providers)
+    # Errors only. The warnings are about how the graph of a model was
+    # divided between the video card and the processor, which a user can
+    # do nothing about; a CUDA that does not load is an error.
+    options = ort.SessionOptions()
+    options.log_severity_level = 3
+    session = ort.InferenceSession(model_path, sess_options=options,
+                                   providers=providers)
     device = session.get_providers()[0].replace('ExecutionProvider', '')
 
     if uses_gpu(providers) and device == 'CPU':
@@ -99,6 +105,10 @@ def create_session(model_path: str):
 class Interrogator:
     """ Interrogator class for tagger. It holds the model, which is shared;
     what is asked and the results are in the Session of the caller. """
+
+    # The thresholds the author of the model gives, for general and for
+    # character tags. None where there is none, or nothing is known.
+    thresholds: Optional[Tuple[float, Optional[float]]] = None
 
     def __init__(self, name: str) -> None:
         self.name = name
@@ -341,6 +351,9 @@ class Interrogator:
 
 class WaifuDiffusionInterrogator(Interrogator):
     """ Interrogator for Waifu Diffusion models """
+    # those of the demo of SmilingWolf
+    thresholds = (0.35, 0.85)
+
     def __init__(
         self,
         name: str,

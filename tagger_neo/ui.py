@@ -7,7 +7,7 @@ from html import escape as html_esc
 import gradio as gr
 from PIL import Image
 
-from modules import ui  # pylint: disable=import-error
+from modules import shared, ui  # pylint: disable=import-error
 from modules.ui_components import ToolButton  # pylint: disable=import-error
 from modules import infotext_utils as parameters_copypaste  # pylint: disable=import-error # noqa
 from modules.call_queue import wrap_gradio_gpu_call  # pylint: disable=import-error # noqa
@@ -48,6 +48,23 @@ def unload_interrogators() -> Tuple[str]:
             unloaded_models = unloaded_models + 1
 
     return (f'{unloaded_models} model(s) unloaded',)
+
+
+def on_interrogator_picked(name: str) -> Tuple:
+    """ the thresholds a model was made for differ a lot between models """
+    unchanged = (gr.update(), gr.update(), gr.update())
+    if not getattr(shared.opts, 'tagger_set_thresholds', True):
+        return unchanged
+    picked = next((i for i in utils.interrogators.values()
+                   if i.name == name), None)
+    if picked is None or picked.thresholds is None:
+        return unchanged
+    general, character = picked.thresholds
+    text = f'Thresholds for {html_esc(name)}: weight {general}'
+    if character is not None:
+        text += f', character tags {character}'
+    return (general, gr.update() if character is None else character,
+            text + '.')
 
 
 def apply_settings(
@@ -356,7 +373,7 @@ def on_ui_tabs():
                             gr.Slider,
                             label='Character tag threshold (1 = no '
                                   'character tags)',
-                            info='only the WD models know these',
+                            info='not all models know which these are',
                             minimum=0,
                             maximum=1,
                             value=QData.char_threshold
@@ -501,6 +518,11 @@ def on_ui_tabs():
                                  *utils.preset.components], outputs=[info])
 
         unload_all_models.click(fn=unload_interrogators, outputs=[info])
+
+        # input, not change: a preset brings its own thresholds
+        interrogator.input(fn=on_interrogator_picked, inputs=[interrogator],
+                           outputs=[threshold, char_threshold, info],
+                           show_progress='hidden')
 
         tab_gallery.select(fn=on_gallery, inputs=[session], outputs=[gallery])
 

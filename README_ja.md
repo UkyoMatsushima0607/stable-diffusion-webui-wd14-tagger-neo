@@ -64,7 +64,7 @@ WD v3 モデルと WD 系以外の tagger には複数枚をまとめて渡す�
 | --- | --- |
 | Interrogator | 使うモデル。一覧は精度の高い順で、ローカルモデルは末尾に並びます。 |
 | Weight threshold | タグを採用する信頼度の下限。`1` にすると一般タグを一切出さず、キャラクタータグだけが残ります。 |
-| Character tag threshold | キャラクター名のタグ用の下限。キャラクター名は高い信頼度がないと誤りやすいため、別に設定します。`1` にするとキャラクタータグを一切出しません。どのタグがキャラクターかを区別できるのは WD 系モデルだけです。 |
+| Character tag threshold | キャラクター名のタグ用の下限。キャラクター名は高い信頼度がないと誤りやすいため、別に設定します。`1` にするとキャラクタータグを一切出しません。ML-Danbooru と JoyTag は、どのタグがキャラクターかを区別しません。 |
 | Min tag fraction in batch and interrogations | 複数の画像、または解析を合算したときに、タグがしきい値を超えている必要がある割合。 |
 | Combine interrogations | 次の解析結果を置き換えずに合算します。複数のモデルや画像を組み合わせるときに使います。 |
 | Unload model after running | 解析のたびにモデルのメモリを解放します。 |
@@ -84,7 +84,8 @@ WD v3 モデルと WD 系以外の tagger には複数枚をまとめて渡す�
 | 設定 | 既定値 |
 | --- | --- |
 | Tag file output format: タグファイルの名前。`[name]`、`[extension]`、`[hash:<アルゴリズム>]`、`[output_extension]` が置き換えられます。 | `[name].[output_extension]` |
-| Maximum number of tags to be shown in the UI: 画面に表示するタグの最大数 | 100 |
+| Maximum number of tags to be shown in the UI: 画面に表示するタグの最大数。タグファイルには、しきい値を超えたタグがすべて書かれます。 | 100 |
+| Set the thresholds to those of its author when an interrogator is picked: モデルを選んだときに、しきい値を作者の示す値にする | オン |
 | Images the model is given at once: フォルダの一括解析でモデルに一度に渡す枚数。WD14 v2 と ML-Danbooru のモデルは1枚ずつしか受け取れません。増やすと少し速くなり、ビデオメモリを多く使います。 | 1 |
 | Categories of tags that are left out: 除外するタグのカテゴリ（カンマ区切り）。WD tagger よりカテゴリの多い tagger 向けです。 | `artist, meta, year, quality, model` |
 | Glob recursively with input directory pattern: 入力パターンを再帰的に展開する | オン |
@@ -115,24 +116,27 @@ WD v3 モデルと WD 系以外の tagger には複数枚をまとめて渡す�
 | PixAI Tagger v0.9 | `pixai-tagger-v0.9` | [PixAI](https://huggingface.co/pixai-labs/pixai-tagger-v0.9)、ONNX 版は [deepghs](https://huggingface.co/deepghs/pixai-tagger-v0.9-onnx) |
 | Camie Tagger v2 | `camie-tagger-v2` | [Camais03](https://huggingface.co/Camais03/camie-tagger-v2) |
 | CL Tagger 1.02 | `cl-tagger-1.02` | [cella110n](https://huggingface.co/cella110n/cl_tagger) |
+| CL Tagger v2.01a | `cl-tagger-v2` | [cella110n](https://huggingface.co/cella110n/cl_tagger_v2)（リンク先でライセンスへの同意が必要） |
 | JoyTag | `joytag` | [fancyfeast](https://huggingface.co/fancyfeast/joytag) |
 
 ダウンロードしたモデルは HuggingFace のキャッシュフォルダに保存されます。環境変数 `HF_HOME` を自分で設定していない限り、Forge Neo はこれを WebUI の `models/diffusers` にします。設定で変更できます。
 
 ### WD 系以外の tagger
 
-最後の4つは WD tagger ではなく、扱えるタグも想定されているしきい値も異なります。モデルを選んでもタブのしきい値は変わらないので、自分で設定してください。
+最後の5つは WD tagger ではなく、扱えるタグも想定されているしきい値も異なります。モデルを選ぶと、タブのしきい値が作者の示す値に変わります（WD tagger は 0.35 と 0.85。ML-Danbooru では変わりません）。*Settings* タブの *Set the thresholds to those of its author when an interrogator is picked* で無効にできます。プリセットは保存時のしきい値をそのまま読み込みます。
 
 | モデル | タグ | 作者が示すしきい値 | ダウンロード | ライセンス |
 | --- | --- | --- | --- | --- |
 | PixAI Tagger v0.9 | 13461個: 一般タグとキャラクター3720個。レーティングなし。 | 0.3、キャラクターは 0.85 | 1.3 GB | Apache 2.0 |
 | Camie Tagger v2 | 70527個: 一般、キャラクター26968個、作品、作者、メタ、年、レーティング | タグを多めにするなら 0.49、誤りを減らすなら 0.61 | 0.8 GB | GPL 3.0 |
 | CL Tagger 1.02 | 51213個: 一般、キャラクター20588個、作品、作者、メタ、品質、モデル、レーティング | 0.55、キャラクターは 0.6 | 1.4 GB | Apache 2.0 |
+| CL Tagger v2.01a | 108139個: 一般、キャラクター49652個、作品、メタ、品質、レーティング | 0.5 | 2.2 GB | 独自（下記参照） |
 | JoyTag | 5813個、カテゴリの区別なし（少数含まれるキャラクター名や作品名も通常のタグ扱い）。レーティングなし。 | 0.4 | 0.4 GB | Apache 2.0 |
 
 - WD tagger にないカテゴリのうち、作品名（copyright）は通常のタグとして出力します。作者、メタ、年、品質、モデルは、キャプションには不要なことが多いので除外します。*Settings* タブの *Categories of tags that are left out* で変更できます。
 - レーティングのないモデルでは *Add the rating as a tag* を有効にしても何も追加されません。キャラクターのないモデルでは、キャラクター用のしきい値と *Character tags first* は効きません。
 - モデルは初めて使うときにダウンロードされ、この拡張機能には含まれません。ライセンスは各作者のものが適用されます。
+- **CL Tagger v2** は[独自のライセンス](https://huggingface.co/cella110n/cl_tagger_v2/blob/main/LICENSE.md)（モデルの再配布の禁止など）で公開されており、同意した人だけが取得できます。HuggingFace にログインしてモデルのページでアクセスを申請し、アカウントのトークンをこのパソコンに設定してください（`hf auth login` を実行するか、環境変数 `HF_TOKEN` を設定）。済んでいない場合は、モデルを使おうとしたときにその旨が表示されます。作者は `v2_01a` を暫定版としており、同じ名前のまま内容が差し替えられることがあります。
 
 ### ローカルモデル
 
@@ -236,6 +240,8 @@ Forge Neo で動かすための変更:
 - キャラクタータグに専用のしきい値があります。
 - タブ上の設定は解析する時点で読み取ります。オリジナル版は入力欄を離れるたびにサーバーへ送る作りで、画面の表示とずれることがあり、画像生成中は終わるまで待たされました。
 - *Multi string search* は正規表現ではなく、入力した文字列そのものを探します。
+- *Maximum number of tags to be shown in the UI* は画面表示だけの上限になりました。オリジナル版ではタグファイルのタグもこの数（既定 100）までに切られていました。
+- モデルを選ぶと、しきい値が作者の示す値に変わります。
 - JSON データベース（`db.json`）は既定でオフです。形式も独自のものになりました。画像ごとにファイルのサイズ・更新日時・チェックサムを、チェックサムごとに各モデルの信頼度を記録します。オリジナル版の `db.json` は読み込まず、置き換えます。
 - 信頼度 0.005 未満のタグは最初に捨てます。もともと表示されないタグですが、以前は *Keep tag* で採用できました。
 - *Combine interrogations* は、チェックを入れてからの解析をすべて合算します。オリジナル版で合算されるのは、キャッシュから読んだ結果だけでした。
@@ -243,7 +249,7 @@ Forge Neo で動かすための変更:
 
 追加したもの:
 
-- WD v3 モデル、PixAI Tagger v0.9、Camie Tagger v2、CL Tagger 1.02、JoyTag。
+- WD v3 モデル、PixAI Tagger v0.9、Camie Tagger v2、CL Tagger 1.02 と v2.01a、JoyTag。
 - コピーボタン付きの *Tags* 欄。
 - API の `character_threshold`。
 - フォルダの一括解析で画像を複数スレッドで読み込み、2〜4倍速くなりました。
@@ -258,6 +264,6 @@ Forge Neo で動かすための変更:
 - オリジナルの拡張機能は [toriato](https://github.com/toriato/stable-diffusion-webui-wd14-tagger) によるもので、このフォークの元になったフォークは [picobyte](https://github.com/picobyte/stable-diffusion-webui-wd14-tagger) がメンテナンスしていました。
 - WD tagger モデルは [SmilingWolf](https://huggingface.co/SmilingWolf) によるもので、画像の前処理はそのモデルのデモから取り入れています。
 - ML-Danbooru モデルの ONNX 版は [deepghs](https://huggingface.co/deepghs/ml-danbooru-onnx) が公開しています。
-- PixAI Tagger は [PixAI](https://huggingface.co/pixai-labs/pixai-tagger-v0.9)、Camie Tagger は [Camais03](https://huggingface.co/Camais03/camie-tagger-v2)、CL Tagger は [cella110n](https://huggingface.co/cella110n/cl_tagger)、JoyTag は [fancyfeast](https://huggingface.co/fancyfeast/joytag) によるものです。画像の前処理は各作者のコードに合わせています。
+- PixAI Tagger は [PixAI](https://huggingface.co/pixai-labs/pixai-tagger-v0.9)、Camie Tagger は [Camais03](https://huggingface.co/Camais03/camie-tagger-v2)、CL Tagger は [cella110n](https://huggingface.co/cella110n)、JoyTag は [fancyfeast](https://huggingface.co/fancyfeast/joytag) によるものです。画像の前処理は各作者のコードに合わせています。
 
 オリジナル版は著作権について「パブリックドメイン（`dbimutils.py` などの借用部分を除く）」と記載しています。

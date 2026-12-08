@@ -6,6 +6,10 @@ the full list of differences from the original extension.
 Breaking changes:
 - db.json has a new format, one of the original is not read and is replaced.
 - Tags with a confidence below 0.005 are dropped, also for the keep tags.
+- The maximum number of tags is for the screen only: a tags file has all
+  tags above the thresholds, not the first 100.
+- Picking an interrogator sets the thresholds to those its author gives,
+  unless the setting for it is turned off.
 - The setting to store images in the database was removed.
 - DeepDanbooru models, the huge batch query mode and everything else that
   needed TensorFlow were removed, with the --deepdanbooru-projects-path option.
@@ -17,19 +21,21 @@ Breaking changes:
 Other changes:
 - Works with Forge Neo, Gradio 4 and Pydantic 2.
 - WD v3 models; WD EVA02 Large v3 is the default.
-- PixAI Tagger v0.9, Camie Tagger v2, CL Tagger 1.02 and JoyTag, with a
+- PixAI Tagger v0.9, Camie Tagger v2, CL Tagger 1.02 and v2.01a (for which
+  you have to agree to its license on HuggingFace) and JoyTag, with a
   setting for the categories of tags that are left out.
 - A threshold of their own for character tags, also in the api.
 - A Tags box with a copy button.
 - The settings of the tab are read when you interrogate.
 - Any folder in models/TaggerOnnx is a local model.
 - A directory of images is read in several threads. The WD v3 models and the
-  new taggers can be given several images at once, which is off by default: it gains little and
-  takes video memory.
+  new taggers can be given several images at once, which is off by default:
+  it gains little and takes video memory.
 - Every browser session has its own results.
 - onnxruntime no longer takes more and more video memory.
 - Tests in tests/, that run without the WebUI.
 - Progress and an Interrupt button for a directory of images.
+- The warnings of onnxruntime are no longer printed, its errors are.
 - A choice of what to do with a tags file that exists: overwrite, skip the
   image or append.
 - An image is known by the checksum of its file; one with the size and time

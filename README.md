@@ -64,7 +64,7 @@ Every setting is read when you press an *Interrogate* button, so what you see on
 | --- | --- |
 | Interrogator | The model. The list is ordered best first; local models come last. |
 | Weight threshold | A tag needs at least this confidence. At `1` no general tags are returned, which leaves the character tags. |
-| Character tag threshold | The same for tags that name a character, which need more confidence to be right. At `1` no character tags are returned. Only the WD models know which tags are characters. |
+| Character tag threshold | The same for tags that name a character, which need more confidence to be right. At `1` no character tags are returned. ML-Danbooru and JoyTag do not tell which tags are characters. |
 | Min tag fraction in batch and interrogations | With several images or combined interrogations: the part of them in which a tag must pass the threshold. |
 | Combine interrogations | Add the next interrogation to the result instead of replacing it, to combine models or images. |
 | Unload model after running | Free the memory of the model after each interrogation. |
@@ -84,7 +84,8 @@ Under *Settings* -> *Tagger*:
 | Setting | Default |
 | --- | --- |
 | Tag file output format. `[name]`, `[extension]`, `[hash:<algorithm>]` and `[output_extension]` are replaced. | `[name].[output_extension]` |
-| Maximum number of tags to be shown in the UI | 100 |
+| Maximum number of tags to be shown in the UI. The tags files have all tags above the thresholds. | 100 |
+| Set the thresholds to those of its author when an interrogator is picked | on |
 | Images the model is given at once, for a directory of images. The WD14 v2 and ML-Danbooru models only take one; more is a little faster and takes more video memory. | 1 |
 | Categories of tags that are left out (split by comma), for the taggers that have more categories than the WD taggers | `artist, meta, year, quality, model` |
 | Glob recursively with input directory pattern | on |
@@ -115,24 +116,27 @@ Under *Settings* -> *Tagger*:
 | PixAI Tagger v0.9 | `pixai-tagger-v0.9` | [PixAI](https://huggingface.co/pixai-labs/pixai-tagger-v0.9), as ONNX by [deepghs](https://huggingface.co/deepghs/pixai-tagger-v0.9-onnx) |
 | Camie Tagger v2 | `camie-tagger-v2` | [Camais03](https://huggingface.co/Camais03/camie-tagger-v2) |
 | CL Tagger 1.02 | `cl-tagger-1.02` | [cella110n](https://huggingface.co/cella110n/cl_tagger) |
+| CL Tagger v2.01a | `cl-tagger-v2` | [cella110n](https://huggingface.co/cella110n/cl_tagger_v2), after you agreed to its license there |
 | JoyTag | `joytag` | [fancyfeast](https://huggingface.co/fancyfeast/joytag) |
 
 Downloaded models are kept in the HuggingFace cache directory. Forge Neo sets that to `models/diffusers` of the WebUI, unless you set the `HF_HOME` environment variable yourself. You can change it in the settings.
 
 ### The other taggers
 
-The last four are not WD taggers, and differ in what they know and in the thresholds they were made for. The thresholds of the tab are not changed when you pick a model, so set them yourself:
+The last five are not WD taggers, and differ in what they know and in the thresholds they were made for. When you pick a model, the thresholds of the tab are set to those its author gives (for the WD taggers 0.35 and 0.85; for ML-Danbooru they stay as they are). *Set the thresholds to those of its author when an interrogator is picked* in the *Settings* tab turns that off. A preset keeps the thresholds it was saved with.
 
 | Model | Tags | Thresholds its author gives | Download | License |
 | --- | --- | --- | --- | --- |
 | PixAI Tagger v0.9 | 13461: general and 3720 characters. No rating. | 0.3, characters 0.85 | 1.3 GB | Apache 2.0 |
 | Camie Tagger v2 | 70527: general, 26968 characters, series, artists, meta, year and rating | 0.49 for more tags, 0.61 for fewer mistakes | 0.8 GB | GPL 3.0 |
 | CL Tagger 1.02 | 51213: general, 20588 characters, series, artists, meta, quality, model and rating | 0.55, characters 0.6 | 1.4 GB | Apache 2.0 |
+| CL Tagger v2.01a | 108139: general, 49652 characters, series, meta, quality and rating | 0.5 | 2.2 GB | its own, see below |
 | JoyTag | 5813, in one category: the few characters and series among them are ordinary tags. No rating. | 0.4 | 0.4 GB | Apache 2.0 |
 
 - Of the categories that the WD taggers do not have, the series (copyright) are given as ordinary tags. Artist, meta, year, quality and model are left out, because they are seldom what you want in a caption; *Categories of tags that are left out* in the *Settings* tab changes that.
 - Without a rating, *Add the rating as a tag* adds nothing. Without characters, the character threshold and *Character tags first* do nothing.
 - The models are downloaded when you first use them and are not part of this extension; their licenses are those of their authors.
+- **CL Tagger v2** has a [license of its own](https://huggingface.co/cella110n/cl_tagger_v2/blob/main/LICENSE.md), which for one forbids passing the model on, and is only given to those who agree to it. Log in to HuggingFace, ask for access on the page of the model, and give your computer a token of your account: run `hf auth login`, or set the `HF_TOKEN` environment variable. Without that the tagger tells you so when you pick the model. Its author marks `v2_01a` as provisional: it can be replaced under the same name.
 
 ### Local models
 
@@ -236,6 +240,8 @@ Changed in behavior:
 - Character tags have their own threshold.
 - The settings of the tab are read at the moment you interrogate. In the original each field was sent to the server when you left it, which could get out of step with the screen and had to wait for a running image generation.
 - *Multi string search* searches for the plain strings you type, not for regular expressions.
+- *Maximum number of tags to be shown in the UI* is only that. In the original a tags file had no more tags than that either, 100 by default.
+- Picking a model sets the thresholds to those of its author.
 - The JSON database (`db.json`) is off by default, and has a format of its own: per image the size, time and checksum of the file, and per checksum the confidences of each model. A `db.json` of the original is not read, and is replaced.
 - Tags with a confidence below 0.005 are dropped right away. They were never shown, but could be kept with *Keep tag*.
 - *Combine interrogations* combines every interrogation since it was ticked. In the original only results that came from the cache were combined.
@@ -243,7 +249,7 @@ Changed in behavior:
 
 Added:
 
-- The WD v3 models, PixAI Tagger v0.9, Camie Tagger v2, CL Tagger 1.02 and JoyTag.
+- The WD v3 models, PixAI Tagger v0.9, Camie Tagger v2, CL Tagger 1.02 and v2.01a, and JoyTag.
 - The *Tags* box with a copy button.
 - `character_threshold` in the API.
 - A directory of images is read in several threads, which makes it two to four times as fast.
@@ -258,6 +264,6 @@ Added:
 - [toriato](https://github.com/toriato/stable-diffusion-webui-wd14-tagger) wrote the original extension, and [picobyte](https://github.com/picobyte/stable-diffusion-webui-wd14-tagger) maintained the fork this one is based on.
 - [SmilingWolf](https://huggingface.co/SmilingWolf) made the WD tagger models, and the image preprocessing is taken from the demo of those models.
 - The ML-Danbooru models are served as ONNX by [deepghs](https://huggingface.co/deepghs/ml-danbooru-onnx).
-- PixAI Tagger is by [PixAI](https://huggingface.co/pixai-labs/pixai-tagger-v0.9), Camie Tagger by [Camais03](https://huggingface.co/Camais03/camie-tagger-v2), CL Tagger by [cella110n](https://huggingface.co/cella110n/cl_tagger) and JoyTag by [fancyfeast](https://huggingface.co/fancyfeast/joytag). How their images are prepared follows the code of their authors.
+- PixAI Tagger is by [PixAI](https://huggingface.co/pixai-labs/pixai-tagger-v0.9), Camie Tagger by [Camais03](https://huggingface.co/Camais03/camie-tagger-v2), the CL Taggers by [cella110n](https://huggingface.co/cella110n) and JoyTag by [fancyfeast](https://huggingface.co/fancyfeast/joytag). How their images are prepared follows the code of their authors.
 
 The original extension states its copyright as: public domain, except borrowed parts (e.g. `dbimutils.py`).

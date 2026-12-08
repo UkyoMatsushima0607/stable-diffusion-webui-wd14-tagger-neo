@@ -15,6 +15,7 @@ from typing import Dict, List, NamedTuple, Optional, Set, Tuple
 import numpy as np
 from PIL import Image
 from huggingface_hub import hf_hub_download
+from huggingface_hub.utils import GatedRepoError
 
 from modules import shared  # pylint: disable=import-error
 from tagger_neo import settings  # pylint: disable=import-error
@@ -59,7 +60,7 @@ class Spec(NamedTuple):
     output: int = 0
     # the output are logits, not confidences
     sigmoid: bool = True
-    # lines, csv, cl or camie
+    # lines, csv, cl, camie or vocabulary
     tags_format: str = 'lines'
 
 
@@ -88,6 +89,13 @@ def read_tags(path: str, tags_format: str) -> List[Optional[Tuple[str, str]]]:
         categories = mapping['tag_to_category']
         by_index = {int(index): (name, categories.get(name, GENERAL).lower())
                     for index, name in mapping['idx_to_tag'].items()}
+    elif tags_format == 'vocabulary':
+        # CL Tagger v2 writes its tags with spaces
+        categories = data['tag_to_category']
+        by_index = {
+            int(index): (name.replace(' ', '_'),
+                         categories.get(name, GENERAL).lower())
+            for index, name in data['idx_to_tag'].items()}
     else:
         raise ValueError(f'unknown format of tags: {tags_format}')
 
@@ -105,8 +113,13 @@ class OnnxTagger(Interrogator):
     """ a tagger from HuggingFace that is described by a Spec """
 
     def __init__(self, name: str, repo_id: str, model_path: str,
-                 tags_path: str, spec: Spec) -> None:
+                 tags_path: str, spec: Spec,
+                 thresholds: Optional[Tuple[float, Optional[float]]] = None,
+                 more_files: Tuple[str, ...] = ()) -> None:
         super().__init__(name)
+        self.thresholds = thresholds
+        # files the model file needs next to it
+        self.more_files = more_files
         self.repo_id = repo_id
         self.model_path = model_path
         self.tags_path = tags_path
@@ -118,11 +131,19 @@ class OnnxTagger(Interrogator):
 
     def download(self, filename: str) -> str:
         cache = getattr(shared.opts, 'tagger_hf_cache_dir', Its.hf_cache)
-        return hf_hub_download(
-            repo_id=self.repo_id,
-            filename=filename,
-            cache_dir=cache
-        )
+        try:
+            return hf_hub_download(
+                repo_id=self.repo_id,
+                filename=filename,
+                cache_dir=cache
+            )
+        except GatedRepoError as err:
+            raise RuntimeError(
+                f'{self.name} is only given to those who agree to its '
+                f'license. Log in to HuggingFace, ask for access at '
+                f'https://huggingface.co/{self.repo_id} and give this '
+                f'computer a token of your account: run "hf auth login", or '
+                f'set the HF_TOKEN environment variable.') from err
 
     def load_tags(self) -> None:
         self.tags = read_tags(self.download(self.tags_path),
@@ -150,6 +171,8 @@ class OnnxTagger(Interrogator):
 
         print(f'Loading {self.name} model file from {self.repo_id}, '
               f'{self.model_path}')
+        for filename in self.more_files:
+            self.download(filename)
         self.model, device = create_session(self.download(self.model_path))
         print(f'Loaded {self.name} model from {self.repo_id} ({device})')
 
@@ -237,6 +260,7 @@ def taggers() -> Dict[str, OnnxTagger]:
             # the outputs are the embedding, the logits and the predictions
             spec=Spec(448, 'stretch', resampling.BILINEAR, HALF, HALF,
                       output=2, sigmoid=False, tags_format='csv'),
+            thresholds=(0.3, 0.85),
         ),
         'camie-tagger-v2': OnnxTagger(
             'Camie Tagger v2',
@@ -247,6 +271,8 @@ def taggers() -> Dict[str, OnnxTagger]:
             spec=Spec(512, 'contain', resampling.LANCZOS, IMAGENET_MEAN,
                       IMAGENET_STD, pad_color=(124, 116, 104), output=1,
                       tags_format='camie'),
+            # the "macro optimized" one, which its author recommends
+            thresholds=(0.49, 0.49),
         ),
         'cl-tagger-1.02': OnnxTagger(
             'CL Tagger 1.02',
@@ -255,6 +281,18 @@ def taggers() -> Dict[str, OnnxTagger]:
             tags_path='cl_tagger_1_02/tag_mapping.json',
             spec=Spec(448, 'pad', resampling.BICUBIC, HALF, HALF, bgr=True,
                       tags_format='cl'),
+            thresholds=(0.55, 0.6),
+        ),
+        'cl-tagger-v2': OnnxTagger(
+            'CL Tagger v2.01a',
+            repo_id='cella110n/cl_tagger_v2',
+            model_path='v2_01a/model.onnx',
+            tags_path='v2_01a/model_vocabulary.json',
+            # as google/siglip2-so400m-patch14-384, which it is made of
+            spec=Spec(384, 'stretch', resampling.BILINEAR, HALF, HALF,
+                      tags_format='vocabulary'),
+            thresholds=(0.5, 0.5),
+            more_files=('v2_01a/model.onnx.data',),
         ),
         'joytag': OnnxTagger(
             'JoyTag',
@@ -262,5 +300,7 @@ def taggers() -> Dict[str, OnnxTagger]:
             model_path='model.onnx',
             tags_path='top_tags.txt',
             spec=Spec(448, 'pad', resampling.BICUBIC, CLIP_MEAN, CLIP_STD),
+            # it has no category for the characters
+            thresholds=(0.4, None),
         ),
     }

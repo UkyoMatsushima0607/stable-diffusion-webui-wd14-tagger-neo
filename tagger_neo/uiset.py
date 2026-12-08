@@ -502,10 +502,9 @@ class QData:
         if ratings and entry.tags_file is not None:
             self.file_ratings[entry.tags_file] = ratings[0]
 
-        max_ct = self.count_threshold - len(self.add_tags)
         count = 0
         for tag, val in tags:
-            if count >= max_ct or val < CONFIDENCE_FLOOR:
+            if val < CONFIDENCE_FLOOR:
                 break
 
             is_character = tag in self.character_tags
@@ -520,7 +519,7 @@ class QData:
             if tag not in self.keep_tags:
                 if self.is_excluded(tag) or val < threshold:
                     if tag not in self.add_tags and \
-                       len(self.discarded_tags) < max_ct:
+                       len(self.discarded_tags) < self.count_threshold:
                         self.discarded_tags[tag].append(val)
                     continue
             if entry.tags_file is not None:
@@ -638,7 +637,10 @@ class QData:
         for ent, val in self.ratings.items():
             ratings[ent] = val / count
 
-        tags = dict(self.order_tags(list(tags.items())))
+        # The tags files have all of them, the screen has the most
+        # confident ones: many more make the browser slow.
+        shown = self.sort_tags(tags)[:self.count_threshold]
+        tags = dict(self.order_tags(shown))
         if self.add_rating and ratings:
             self.rating_tag = max(ratings.items(), key=lambda x: x[1])[0]
 

@@ -62,6 +62,15 @@ def on_ui_settings():
         ),
     )
     shared.opts.add_option(
+        key='tagger_set_thresholds',
+        info=shared.OptionInfo(
+            True,
+            label='Set the thresholds to those of its author when an '
+                  'interrogator is picked',
+            section=section,
+        ),
+    )
+    shared.opts.add_option(
         key='tagger_skip_categories',
         info=shared.OptionInfo(
             DEFAULT_SKIP_CATEGORIES,
