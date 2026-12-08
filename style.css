@@ -33,11 +33,11 @@
 #discard-tag-confidences .output-label>div:not(:first-child):active {
     foreground-color: #e6e6e6;
 }
-#tags a {
+#tagger-tags a, #tagger-discarded-tags a {
     font-weight: inherit;
     color: #888;
 }
-#tags a:hover {
+#tagger-tags a:hover, #tagger-discarded-tags a:hover {
     color: #f5f5f5;
 }
 

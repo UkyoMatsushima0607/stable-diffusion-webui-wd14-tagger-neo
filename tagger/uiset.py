@@ -204,6 +204,9 @@ class QData:
     search_tags = {}
     replace_tags = []
     threshold = 0.35
+    # tags that name a character need more confidence than general tags
+    char_threshold = 0.85
+    character_tags: Set[str] = set()
     tag_frac_threshold = 0.05
     count_threshold = getattr(shared.opts, 'tagger_count_threshold', 100)
 
@@ -222,12 +225,6 @@ class QData:
     had_new = False
     err = set()
     image_dups = defaultdict(set)
-
-    @classmethod
-    def set(cls, key: str) -> Callable[[str], Tuple[str]]:
-        def setter(val) -> Tuple[str]:
-            setattr(cls, key, val)
-        return setter
 
     @classmethod
     def set(cls, key: str) -> Callable[[str], Tuple[str]]:
@@ -515,9 +512,15 @@ class QData:
                 cls.weighed[1][tag].append(val + index)
 
             if count < max_ct:
+                threshold = cls.threshold
+                if tag in cls.character_tags:
+                    threshold = cls.char_threshold
+                    # at 1 none pass, not even a tag the model is sure of
+                    if threshold >= 1.0:
+                        threshold = 2.0
                 tag = cls.correct_tag(tag)
                 if tag not in cls.keep_tags:
-                    if cls.is_excluded(tag) or val < cls.threshold:
+                    if cls.is_excluded(tag) or val < threshold:
                         if tag not in cls.add_tags and \
                            len(cls.discarded_tags) < max_ct:
                             cls.discarded_tags[tag].append(val)

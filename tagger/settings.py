@@ -113,14 +113,6 @@ def on_ui_settings():
             section=section,
         ),
     )
-    shared.opts.add_option(
-        key='tagger_batch_size',
-        info=shared.OptionInfo(
-            1024,
-            label='batch size for large queries',
-            section=section,
-        ),
-    )
     # see huggingface_hub guides/manage-cache
     shared.opts.add_option(
         key='tagger_hf_cache_dir',

@@ -7,66 +7,32 @@ from pathlib import Path
 from modules import shared, scripts  # pylint: disable=import-error
 from modules.shared import models_path  # pylint: disable=import-error
 
-default_ddp_path = Path(models_path, 'deepdanbooru')
 default_onnx_path = Path(models_path, 'TaggerOnnx')
 from tagger.preset import Preset  # pylint: disable=import-error
-from tagger.interrogator import Interrogator, DeepDanbooruInterrogator, \
-                                MLDanbooruInterrogator  # pylint: disable=E0401 # noqa: E501
+from tagger.interrogator import Interrogator, MLDanbooruInterrogator  # pylint: disable=E0401 # noqa: E501
 from tagger.interrogator import WaifuDiffusionInterrogator  # pylint: disable=E0401 # noqa: E501
 
 preset = Preset(Path(scripts.basedir(), 'presets'))
 
+
+def wd_tagger(name: str, repo: str) -> Dict[str, Interrogator]:
+    """ a SmilingWolf tagger; its key (used by the api) is the repo name """
+    return {repo: WaifuDiffusionInterrogator(
+        name, repo_id=f'SmilingWolf/{repo}')}
+
+
+# the first one is the default, so newest and most accurate come first
 interrogators: Dict[str, Interrogator] = {
-    'wd14-vit.v1': WaifuDiffusionInterrogator(
-        'WD14 ViT v1',
-        repo_id='SmilingWolf/wd-v1-4-vit-tagger'
-    ),
-    'wd14-vit.v2': WaifuDiffusionInterrogator(
-        'WD14 ViT v2',
-        repo_id='SmilingWolf/wd-v1-4-vit-tagger-v2',
-    ),
-    'wd14-convnext.v1': WaifuDiffusionInterrogator(
-        'WD14 ConvNeXT v1',
-        repo_id='SmilingWolf/wd-v1-4-convnext-tagger'
-    ),
-    'wd14-convnext.v2': WaifuDiffusionInterrogator(
-        'WD14 ConvNeXT v2',
-        repo_id='SmilingWolf/wd-v1-4-convnext-tagger-v2',
-    ),
-    'wd14-convnextv2.v1': WaifuDiffusionInterrogator(
-        'WD14 ConvNeXTV2 v1',
-        # the name is misleading, but it's v1
-        repo_id='SmilingWolf/wd-v1-4-convnextv2-tagger-v2',
-    ),
-    'wd14-swinv2-v1': WaifuDiffusionInterrogator(
-        'WD14 SwinV2 v1',
-        # again misleading name
-        repo_id='SmilingWolf/wd-v1-4-swinv2-tagger-v2',
-    ),
-    'wd-v1-4-moat-tagger.v2': WaifuDiffusionInterrogator(
-        'WD14 moat tagger v2',
-        repo_id='SmilingWolf/wd-v1-4-moat-tagger-v2'
-    ),
-    'wd-vit.v3': WaifuDiffusionInterrogator(
-        'WD ViT v3',
-        repo_id='SmilingWolf/wd-vit-tagger-v3',
-    ),
-    'wd-convnext.v3': WaifuDiffusionInterrogator(
-        'WD ConvNeXT v3',
-        repo_id='SmilingWolf/wd-convnext-tagger-v3',
-    ),
-    'wd-swinv2.v3': WaifuDiffusionInterrogator(
-        'WD SwinV2 v3',
-        repo_id='SmilingWolf/wd-swinv2-tagger-v3',
-    ),
-    'wd-vit-large.v3': WaifuDiffusionInterrogator(
-        'WD ViT Large v3',
-        repo_id='SmilingWolf/wd-vit-large-tagger-v3',
-    ),
-    'wd-eva02-large.v3': WaifuDiffusionInterrogator(
-        'WD EVA02 Large v3',
-        repo_id='SmilingWolf/wd-eva02-large-tagger-v3',
-    ),
+    **wd_tagger('WD EVA02 Large v3', 'wd-eva02-large-tagger-v3'),
+    **wd_tagger('WD ViT Large v3', 'wd-vit-large-tagger-v3'),
+    **wd_tagger('WD SwinV2 v3', 'wd-swinv2-tagger-v3'),
+    **wd_tagger('WD ConvNeXT v3', 'wd-convnext-tagger-v3'),
+    **wd_tagger('WD ViT v3', 'wd-vit-tagger-v3'),
+    **wd_tagger('WD14 MOAT v2', 'wd-v1-4-moat-tagger-v2'),
+    **wd_tagger('WD14 SwinV2 v2', 'wd-v1-4-swinv2-tagger-v2'),
+    **wd_tagger('WD14 ConvNeXTV2 v2', 'wd-v1-4-convnextv2-tagger-v2'),
+    **wd_tagger('WD14 ConvNeXT v2', 'wd-v1-4-convnext-tagger-v2'),
+    **wd_tagger('WD14 ViT v2', 'wd-v1-4-vit-tagger-v2'),
     'mld-caformer.dec-5-97527': MLDanbooruInterrogator(
         'ML-Danbooru Caformer dec-5-97527',
         repo_id='deepghs/ml-danbooru-onnx',
@@ -81,72 +47,45 @@ interrogators: Dict[str, Interrogator] = {
 
 
 def refresh_interrogators() -> List[str]:
-    """Refreshes the interrogators list"""
-    # load deepdanbooru project
-    ddp_path = getattr(shared.cmd_opts, 'deepdanbooru_projects_path', None)
-    if ddp_path is None:
-        ddp_path = default_ddp_path
+    """Refreshes the interrogators list, returns the keys in display order"""
+    # scan for local onnx models: a folder with one .onnx and its tags .csv
     onnx_path = getattr(shared.cmd_opts, 'onnxtagger_path', None)
     if onnx_path is None:
         onnx_path = default_onnx_path
-    os.makedirs(ddp_path, exist_ok=True)
     os.makedirs(onnx_path, exist_ok=True)
 
-    for path in os.scandir(ddp_path):
-        print(f"Scanning {path} as deepdanbooru project")
-        if not path.is_dir():
-            print(f"Warning: {path} is not a directory, skipped")
-            continue
-
-        if not Path(path, 'project.json').is_file():
-            print(f"Warning: {path} has no project.json, skipped")
-            continue
-
-        interrogators[path.name] = DeepDanbooruInterrogator(path.name, path)
-    # scan for onnx models as well
     for path in os.scandir(onnx_path):
-        print(f"Scanning {path} as onnx model")
         if not path.is_dir():
-            print(f"Warning: {path} is not a directory, skipped")
+            print(f"Warning: {path.path} is not a directory, skipped")
             continue
 
         onnx_files = [x for x in os.scandir(path) if x.name.endswith('.onnx')]
         if len(onnx_files) != 1:
-            print(f"Warning: {path} requires exactly one .onnx model, skipped")
+            print(f"Warning: {path.path} requires exactly one .onnx model, "
+                  "skipped")
             continue
-        local_path = Path(path, onnx_files[0].name)
 
-        csv = [x for x in os.scandir(path) if x.name.endswith('.csv')]
+        csv = [x.name for x in os.scandir(path) if x.name.endswith('.csv')]
         if len(csv) == 0:
-            print(f"Warning: {path} has no selected tags .csv file, skipped")
+            print(f"Warning: {path.path} has no selected tags .csv file, "
+                  "skipped")
             continue
 
-        def tag_select_csvs_up_front(k):
-            sum(-1 if t in k.name.lower() else 1 for t in ["tag", "select"])
+        # selected_tags.csv first, then anything that looks like it
+        csv.sort(key=lambda k: (k != 'selected_tags.csv',
+                                'tag' not in k.lower(), k))
 
-        csv.sort(key=tag_select_csvs_up_front)
-        tags_path = Path(path, csv[0])
+        # a folder named like a built-in model replaces its download
+        local = interrogators.get(path.name)
+        if not isinstance(local, WaifuDiffusionInterrogator):
+            local = WaifuDiffusionInterrogator(path.name)
+            interrogators[path.name] = local
 
-        if path.name not in interrogators:
-            if path.name == 'wd-v1-4-convnextv2-tagger-v2':
-                interrogators[path.name] = WaifuDiffusionInterrogator(
-                    path.name,
-                    repo_id='SmilingWolf/SW-CV-ModelZoo',
-                    is_hf=False
-                )
-            elif path.name == 'Z3D-E621-Convnext':
-                interrogators[path.name] = WaifuDiffusionInterrogator(
-                    'Z3D-E621-Convnext', is_hf=False)
-            else:
-                # any other folder: a local WD-style model (one .onnx with
-                # its selected_tags.csv), instead of crashing the whole tab
-                interrogators[path.name] = WaifuDiffusionInterrogator(
-                    path.name, is_hf=False)
+        local.is_hf = False
+        local.local_model = str(Path(path, onnx_files[0].name))
+        local.local_tags = str(Path(path, csv[0]))
 
-        interrogators[path.name].local_model = str(local_path)
-        interrogators[path.name].local_tags = str(tags_path)
-
-    return sorted(interrogators.keys())
+    return list(interrogators.keys())
 
 
 def split_str(string: str, separator=',') -> List[str]:

@@ -3,12 +3,6 @@ from typing import Dict, Tuple, List, Optional
 import gradio as gr
 import re
 from PIL import Image
-from packaging import version
-
-try:
-    from tensorflow import __version__ as tf_version
-except ImportError:
-    tf_version = '0.0.0'
 
 from html import escape as html_esc
 
@@ -45,22 +39,13 @@ def gpu_call(func, n_outputs: int):
 
 def unload_interrogators() -> Tuple[str]:
     unloaded_models = 0
-    remaining_models = ''
 
     for i in utils.interrogators.values():
         if i.unload():
             unloaded_models = unloaded_models + 1
-        elif i.model is not None:
-            if remaining_models == '':
-                remaining_models = f', remaining models:<ul><li>{i.name}</li>'
-            else:
-                remaining_models = remaining_models + f'<li>{i.name}</li>'
-    if remaining_models != '':
-        remaining_models = remaining_models + "Some tensorflow models could "\
-                           "not be unloaded, a known issue."
     QData.clear(1)
 
-    return (f'{unloaded_models} model(s) unloaded{remaining_models}',)
+    return (f'{unloaded_models} model(s) unloaded',)
 
 
 def on_interrogate(
@@ -212,22 +197,11 @@ def on_ui_tabs():
                             value='Interrogate',
                             variant='primary'
                         )
-                        with gr.Row(variant='compact'):
-                            with gr.Column(variant='panel'):
-                                large_query = utils.preset.component(
-                                    gr.Checkbox,
-                                    label='huge batch query (TF 2.10, '
-                                    'experimental)',
-                                    value=False,
-                                    interactive=version.parse(tf_version) ==
-                                    version.parse('2.10')
-                                )
-                            with gr.Column(variant='panel'):
-                                save_tags = utils.preset.component(
-                                    gr.Checkbox,
-                                    label='Save to tags files',
-                                    value=True
-                                )
+                        save_tags = utils.preset.component(
+                            gr.Checkbox,
+                            label='Save to tags files',
+                            value=True
+                        )
 
                 info = gr.HTML(
                     label='Info',
@@ -259,9 +233,10 @@ def on_ui_tabs():
 
                     with gr.Row(variant='compact'):
                         def refresh():
-                            utils.refresh_interrogators()
-                            return sorted(x.name for x in utils.interrogators
-                                                               .values())
+                            # in the order of the list: best models first,
+                            # local models last
+                            return [utils.interrogators[k].name
+                                    for k in utils.refresh_interrogators()]
                         interrogator_names = refresh()
                         interrogator = utils.preset.component(
                             gr.Dropdown,
@@ -270,7 +245,7 @@ def on_ui_tabs():
                             value=(
                                 None
                                 if len(interrogator_names) < 1 else
-                                interrogator_names[-1]
+                                interrogator_names[0]
                             )
                         )
 
@@ -298,6 +273,15 @@ def on_ui_tabs():
                             maximum=1,
                             value=QData.threshold
                         )
+                        char_threshold = utils.preset.component(
+                            gr.Slider,
+                            label='Character tag threshold (1 = no '
+                                  'character tags)',
+                            minimum=0,
+                            maximum=1,
+                            value=QData.char_threshold
+                        )
+                    with gr.Row(variant='compact'):
                         tag_frac_threshold = utils.preset.component(
                             gr.Slider,
                             label='Min tag fraction in batch and '
@@ -360,11 +344,14 @@ def on_ui_tabs():
                         )
                 with gr.Tabs():
                     with gr.TabItem(label='Ratings and included tags'):
-                        # clickable tags to populate excluded tags
-                        tags = gr.State(value="")
-                        html_tags = gr.HTML(
+                        # the result as text, to copy or to edit before
+                        # sending it to txt2img or img2img
+                        tags = gr.Textbox(
                             label='Tags',
-                            elem_id='tags',
+                            elem_id='tagger-tags-text',
+                            lines=3,
+                            show_copy_button=True,
+                            interactive=True,
                         )
 
                         with gr.Row():
@@ -378,6 +365,11 @@ def on_ui_tabs():
                                             source_image_component=None,
                                         )
                                     )
+                        # clickable tags to populate excluded tags
+                        html_tags = gr.HTML(
+                            label='Tags',
+                            elem_id='tagger-tags',
+                        )
                         rating_confidences = gr.Label(
                             label='Rating confidences',
                             elem_id='rating-confidences',
@@ -390,7 +382,7 @@ def on_ui_tabs():
                         # clickable tags to populate keep tags
                         discarded_tags = gr.HTML(
                             label='Tags',
-                            elem_id='tags',
+                            elem_id='tagger-discarded-tags',
                         )
                         excluded_tag_confidences = gr.Label(
                             label='Excluded Tag confidences',
@@ -410,7 +402,6 @@ def on_ui_tabs():
         # register events
         # Checkboxes
         cumulative.input(fn=It.flip('cumulative'), inputs=[], outputs=[])
-        large_query.input(fn=It.flip('large_query'), inputs=[], outputs=[])
         unload_after.input(fn=It.flip('unload_after'), inputs=[], outputs=[])
 
         save_tags.input(fn=IOData.flip_save_tags(), inputs=[], outputs=[])
@@ -429,6 +420,11 @@ def on_ui_tabs():
                         outputs=[])
         threshold.release(fn=QData.set("threshold"), inputs=[threshold],
                           outputs=[])
+
+        char_threshold.input(fn=QData.set("char_threshold"),
+                             inputs=[char_threshold], outputs=[])
+        char_threshold.release(fn=QData.set("char_threshold"),
+                               inputs=[char_threshold], outputs=[])
 
         tag_frac_threshold.input(fn=QData.set("tag_frac_threshold"),
                                  inputs=[tag_frac_threshold], outputs=[])

@@ -1,19 +1,14 @@
 """ Interrogator class and subclasses for tagger """
 import os
-from pathlib import Path
-import io
 import json
-import inspect
 from re import match as re_match
-from platform import system, uname
-from typing import Tuple, List, Dict, Callable
+from typing import Tuple, List, Dict, Callable, Set, Optional
 from pandas import read_csv
 from PIL import Image, UnidentifiedImageError
 from numpy import asarray, float32, expand_dims, exp
 from tqdm import tqdm
 from huggingface_hub import hf_hub_download
 
-from modules.paths import extensions_dir
 from modules import shared
 from tagger import settings  # pylint: disable=import-error
 from tagger.uiset import QData, IOData  # pylint: disable=import-error
@@ -21,30 +16,45 @@ from . import dbimutils  # pylint: disable=import-error # noqa
 
 Its = settings.InterrogatorSettings
 
+# categories in the selected_tags.csv of the WD taggers
+CATEGORY_CHARACTER = 4
+CATEGORY_RATING = 9
+
 # select a device to process
 # Forge Neo has no --use-cpu option, so it may be absent
 _use_cpu_opt = getattr(shared.cmd_opts, 'use_cpu', None) or []
 use_cpu = ('all' in _use_cpu_opt) or ('interrogate' in _use_cpu_opt)
-
-# https://onnxruntime.ai/docs/execution-providers/
-# https://github.com/toriato/stable-diffusion-webui-wd14-tagger/commit/e4ec460122cf674bbf984df30cdb10b4370c1224#r92654958
-onnxrt_providers = ['CUDAExecutionProvider', 'CPUExecutionProvider']
+gpu_id = 0
 
 _device_ids = getattr(shared.cmd_opts, 'additional_device_ids', None)
 if _device_ids is not None:
-    m = re_match(r'([cg])pu:\d+$', _device_ids)
+    m = re_match(r'([cg])pu:(\d+)$', _device_ids)
     if m is None:
         raise ValueError('--additional-device-ids is not cpu:<nr> or gpu:<nr>')
     if m.group(1) == 'c':
-        onnxrt_providers.pop(0)
-    TF_DEVICE_NAME = f'/{_device_ids}'
-elif use_cpu:
-    TF_DEVICE_NAME = '/cpu:0'
-    onnxrt_providers.pop(0)
-else:
-    TF_DEVICE_NAME = '/gpu:0'
+        use_cpu = True
+    else:
+        gpu_id = int(m.group(2))
 
-print(f'== WD14 tagger {TF_DEVICE_NAME}, {uname()} ==')
+
+def get_onnxrt_providers(ort) -> List:
+    """ https://onnxruntime.ai/docs/execution-providers/
+    only request providers this onnxruntime build actually has, the plain
+    (cpu) onnxruntime package would otherwise warn about CUDA on every load """
+    providers = []
+    if not use_cpu and 'CUDAExecutionProvider' in \
+            ort.get_available_providers():
+        providers.append(('CUDAExecutionProvider', {'device_id': gpu_id}))
+    providers.append('CPUExecutionProvider')
+    return providers
+
+
+def create_session(model_path: str):
+    """ load an onnx model, returns the session and the device it runs on """
+    import onnxruntime as ort
+    session = ort.InferenceSession(model_path,
+                                   providers=get_onnxrt_providers(ort))
+    return session, session.get_providers()[0].replace('ExecutionProvider', '')
 
 
 class Interrogator:
@@ -52,7 +62,6 @@ class Interrogator:
     # the raw input and output.
     input = {
         "cumulative": False,
-        "large_query": False,
         "unload_after": False,
         "add": '',
         "keep": '',
@@ -62,7 +71,6 @@ class Interrogator:
         "output_dir": '',
     }
     output = None
-    odd_increment = 0
 
     @classmethod
     def flip(cls, key):
@@ -112,14 +120,17 @@ class Interrogator:
         self.name = name
         self.model = None
         self.tags = None
-        # run_mode 0 is dry run, 1 means run (alternating), 2 means disabled
-        self.run_mode = 0 if hasattr(self, "large_batch_interrogate") else 2
 
-    def load(self):
+    def load_tags(self) -> None:
+        """ load the tag names; cheap, and enough to filter cached results """
         raise NotImplementedError()
 
-    def large_batch_interrogate(self, images: List, dry_run=False) -> str:
+    def load(self) -> None:
         raise NotImplementedError()
+
+    def character_tags(self) -> Set[str]:
+        """ the tags that name a character, if the model knows """
+        return set()
 
     def unload(self) -> bool:
         unloaded = False
@@ -130,15 +141,21 @@ class Interrogator:
             unloaded = True
             print(f'Unloaded {self.name}')
 
-        if hasattr(self, 'tags'):
-            del self.tags
-            self.tags = None
+        self.tags = None
 
         return unloaded
+
+    def prepare_filters(self) -> None:
+        """ character tags have their own threshold, also for results that
+        come from db.json without the model being loaded """
+        if self.tags is None:
+            self.load_tags()
+        QData.character_tags.update(self.character_tags())
 
     def interrogate_image(self, image: Image) -> None:
         sha = IOData.get_bytes_hash(image.tobytes())
         QData.clear(1 - Interrogator.input["cumulative"])
+        self.prepare_filters()
 
         fi_key = sha + self.name
         count = 0
@@ -207,28 +224,19 @@ class Interrogator:
     def batch_interrogate(self) -> None:
         """ Interrogate all images in the input list """
         QData.clear(1 - Interrogator.input["cumulative"])
+        self.prepare_filters()
 
-        if Interrogator.input["large_query"] is True and self.run_mode < 2:
-            # TODO: write specified tags files instead of simple .txt
-            image_list = [str(x[0].resolve()) for x in IOData.paths]
-            self.large_batch_interrogate(image_list, self.run_mode == 0)
+        verb = getattr(shared.opts, 'tagger_verbose', True)
+        count = len(QData.query)
 
-            # alternating dry run and run modes
-            self.run_mode = (self.run_mode + 1) % 2
-            count = len(image_list)
-            Interrogator.output = QData.finalize(count)
-        else:
-            verb = getattr(shared.opts, 'tagger_verbose', True)
-            count = len(QData.query)
+        for i in tqdm(range(len(IOData.paths)), disable=verb, desc='Tags'):
+            self.batch_interrogate_image(i)
 
-            for i in tqdm(range(len(IOData.paths)), disable=verb, desc='Tags'):
-                self.batch_interrogate_image(i)
+        if Interrogator.input["unload_after"]:
+            self.unload()
 
-            if Interrogator.input["unload_after"]:
-                self.unload()
-
-            count = len(QData.query) - count
-            Interrogator.output = QData.finalize_batch(count)
+        count = len(QData.query) - count
+        Interrogator.output = QData.finalize_batch(count)
 
     def interrogate(
         self,
@@ -238,136 +246,6 @@ class Interrogator:
         Dict[str, float]  # tag confidences
     ]:
         raise NotImplementedError()
-
-
-class DeepDanbooruInterrogator(Interrogator):
-    """ Interrogator for DeepDanbooru models """
-    def __init__(self, name: str, project_path: os.PathLike) -> None:
-        super().__init__(name)
-        self.project_path = project_path
-        self.model = None
-        self.tags = None
-
-    def load(self) -> None:
-        print(f'Loading {self.name} from {str(self.project_path)}')
-
-        # deepdanbooru package is not include in web-sd anymore
-        # https://github.com/AUTOMATIC1111/stable-diffusion-webui/commit/c81d440d876dfd2ab3560410f37442ef56fc663
-        from launch import is_installed, run_pip
-        if not is_installed('deepdanbooru'):
-            package = os.environ.get(
-                'DEEPDANBOORU_PACKAGE',
-                'git+https://github.com/KichangKim/DeepDanbooru.'
-                'git@d91a2963bf87c6a770d74894667e9ffa9f6de7ff'
-            )
-
-            run_pip(
-                f'install {package} tensorflow tensorflow-io', 'deepdanbooru')
-
-        import tensorflow as tf
-
-        # tensorflow maps nearly all vram by default, so we limit this
-        # https://www.tensorflow.org/guide/gpu#limiting_gpu_memory_growth
-        # TODO: only run on the first run
-        for device in tf.config.experimental.list_physical_devices('GPU'):
-            try:
-                tf.config.experimental.set_memory_growth(device, True)
-            except RuntimeError as err:
-                print(err)
-
-        with tf.device(TF_DEVICE_NAME):
-            import deepdanbooru.project as ddp
-
-            self.model = ddp.load_model_from_project(
-                project_path=self.project_path,
-                compile_model=False
-            )
-
-            print(f'Loaded {self.name} model from {str(self.project_path)}')
-
-            self.tags = ddp.load_tags_from_project(
-                project_path=self.project_path
-            )
-
-    def unload(self) -> bool:
-        return False
-
-    def interrogate(
-        self,
-        image: Image
-    ) -> Tuple[
-        Dict[str, float],  # rating confidences
-        Dict[str, float]  # tag confidences
-    ]:
-        # init model
-        if self.model is None:
-            self.load()
-
-        import deepdanbooru.data as ddd
-
-        # convert an image to fit the model
-        image_bufs = io.BytesIO()
-        image.save(image_bufs, format='PNG')
-        image = ddd.load_image_for_evaluate(
-            image_bufs,
-            self.model.input_shape[2],
-            self.model.input_shape[1]
-        )
-
-        image = image.reshape((1, *image.shape[0:3]))
-
-        # evaluate model
-        result = self.model.predict(image)
-
-        confidences = result[0].tolist()
-        ratings = {}
-        tags = {}
-
-        for i, tag in enumerate(self.tags):
-            if tag[:7] != "rating:":
-                tags[tag] = confidences[i]
-            else:
-                ratings[tag[7:]] = confidences[i]
-
-        return ratings, tags
-
-    def large_batch_interrogate(self, images: List, dry_run=False) -> str:
-        raise NotImplementedError()
-
-
-# FIXME this is silly, in what scenario would the env change from MacOS to
-# another OS? TODO: remove if the author does not respond.
-def get_onnxrt():
-    try:
-        import onnxruntime
-        return onnxruntime
-    except ImportError:
-        # only one of these packages should be installed at one time in an env
-        # https://onnxruntime.ai/docs/get-started/with-python.html#install-onnx-runtime
-        # TODO: remove old package when the environment changes?
-        from launch import is_installed, run_pip
-        if not is_installed('onnxruntime'):
-            if system() == "Darwin":
-                package_name = "onnxruntime-silicon"
-            else:
-                package_name = "onnxruntime-gpu"
-            package = os.environ.get(
-                'ONNXRUNTIME_PACKAGE',
-                package_name
-            )
-
-            run_pip(f'install {package}', 'onnxruntime')
-
-    import onnxruntime
-    return onnxruntime
-
-
-def get_onnxrt_providers(ort) -> List[str]:
-    """ only request providers this onnxruntime build actually has, the plain
-    (cpu) onnxruntime package would otherwise warn about CUDA on every load """
-    available = ort.get_available_providers()
-    providers = [p for p in onnxrt_providers if p in available]
-    return providers or ['CPUExecutionProvider']
 
 
 class WaifuDiffusionInterrogator(Interrogator):
@@ -384,67 +262,58 @@ class WaifuDiffusionInterrogator(Interrogator):
         self.repo_id = repo_id
         self.model_path = model_path
         self.tags_path = tags_path
-        self.tags = None
-        self.model = None
-        self.tags = None
         self.local_model = None
         self.local_tags = None
         self.is_hf = is_hf
+        # row numbers in self.tags of the ratings, and names of characters
+        self.rating_rows: Optional[Set[int]] = None
+        self.characters: Set[str] = set()
 
-    def download(self) -> None:
-        mdir = Path(shared.models_path, 'interrogators')
+    def download(self, filename: str) -> str:
+        """ path of a file of the model, fetched from huggingface if needed """
+        cache = getattr(shared.opts, 'tagger_hf_cache_dir', Its.hf_cache)
+        return hf_hub_download(
+            repo_id=self.repo_id,
+            filename=filename,
+            cache_dir=cache)
+
+    def load_tags(self) -> None:
         if self.is_hf:
-            cache = getattr(shared.opts, 'tagger_hf_cache_dir', Its.hf_cache)
-            print(f"Loading {self.name} model file from {self.repo_id}, "
-                  f"{self.model_path}")
-
-            model_path = hf_hub_download(
-                repo_id=self.repo_id,
-                filename=self.model_path,
-                cache_dir=cache)
-            tags_path = hf_hub_download(
-                repo_id=self.repo_id,
-                filename=self.tags_path,
-                cache_dir=cache)
+            tags_path = self.download(self.tags_path)
         else:
-            model_path = self.local_model
             tags_path = self.local_tags
 
-        download_model = {
-            'name': self.name,
-            'model_path': model_path,
-            'tags_path': tags_path,
-        }
-        mpath = Path(mdir, 'model.json')
+        self.tags = read_csv(tags_path)
+        if 'category' in self.tags:
+            category = self.tags['category'].tolist()
+            self.rating_rows = {i for i, c in enumerate(category)
+                                if c == CATEGORY_RATING}
+            self.characters = {
+                str(n) for n, c in zip(self.tags['name'].tolist(), category)
+                if c == CATEGORY_CHARACTER}
+        else:
+            # first 4 items are for rating (general, sensitive, questionable,
+            # explicit)
+            self.rating_rows = set(range(4))
+            self.characters = set()
 
-        data = [download_model]
-
-        if not os.path.exists(mdir):
-            os.mkdir(mdir)
-
-        elif os.path.exists(mpath):
-            with io.open(file=mpath, mode='r', encoding='utf-8') as filename:
-                try:
-                    data = json.load(filename)
-                    # No need to append if it's already contained
-                    if download_model not in data:
-                        data.append(download_model)
-                except json.JSONDecodeError as err:
-                    print(f'Adding download_model {mpath} raised {repr(err)}')
-                    data = [download_model]
-
-        with io.open(mpath, 'w', encoding='utf-8') as filename:
-            json.dump(data, filename)
-        return model_path, tags_path
+    def character_tags(self) -> Set[str]:
+        return self.characters
 
     def load(self) -> None:
-        model_path, tags_path = self.download()
-        ort = get_onnxrt()
-        providers = get_onnxrt_providers(ort)
-        self.model = ort.InferenceSession(model_path, providers=providers)
+        if self.tags is None:
+            self.load_tags()
 
-        print(f'Loaded {self.name} model from {self.repo_id} ({providers[0]})')
-        self.tags = read_csv(tags_path)
+        if self.is_hf:
+            print(f"Loading {self.name} model file from {self.repo_id}, "
+                  f"{self.model_path}")
+            model_path = self.download(self.model_path)
+        else:
+            model_path = self.local_model
+
+        self.model, device = create_session(model_path)
+        print(f'Loaded {self.name} model from '
+              f'{self.repo_id or model_path} ({device})')
 
     def interrogate(
         self,
@@ -481,115 +350,17 @@ class WaifuDiffusionInterrogator(Interrogator):
         label_name = self.model.get_outputs()[0].name
         confidences = self.model.run([label_name], {input_name: image})[0]
 
+        ratings = {}
+        tags = {}
         # plain python floats: numpy scalars can not be written to db.json
-        names = self.tags['name'].tolist()
-        confs = [float(x) for x in confidences[0]]
-
-        # first 4 items are for rating (general, sensitive, questionable,
-        # explicit)
-        ratings = dict(zip(names[:4], confs[:4]))
-
-        # rest are regular tags
-        tags = dict(zip(names[4:], confs[4:]))
+        for i, (name, conf) in enumerate(zip(self.tags['name'].tolist(),
+                                             confidences[0])):
+            if i in self.rating_rows:
+                ratings[name] = float(conf)
+            else:
+                tags[name] = float(conf)
 
         return ratings, tags
-
-    def dry_run(self, images) -> Tuple[str, Callable[[str], None]]:
-
-        def process_images(filepaths, _):
-            lines = []
-            for image_path in filepaths:
-                image_path = image_path.numpy().decode("utf-8")
-                lines.append(f"{image_path}\n")
-            with io.open("dry_run_read.txt", "a", encoding="utf-8") as filen:
-                filen.writelines(lines)
-
-        scheduled = [f"{image_path}\n" for image_path in images]
-
-        # Truncate the file from previous runs
-        print("updating dry_run_read.txt")
-        io.open("dry_run_read.txt", "w", encoding="utf-8").close()
-        with io.open("dry_run_scheduled.txt", "w", encoding="utf-8") as filen:
-            filen.writelines(scheduled)
-        return process_images
-
-    def run(self, images, pred_model) -> Tuple[str, Callable[[str], None]]:
-        threshold = QData.threshold
-        self.tags["sanitized_name"] = self.tags["name"].map(
-            lambda i: i if i in Its.kaomojis else i.replace("_", " ")
-        )
-
-        def process_images(filepaths, images):
-            preds = pred_model(images).numpy()
-
-            for ipath, pred in zip(filepaths, preds):
-                ipath = ipath.numpy().decode("utf-8")
-
-                self.tags["preds"] = pred
-                generic = self.tags[self.tags["category"] == 0]
-                chosen = generic[generic["preds"] > threshold]
-                chosen = chosen.sort_values(by="preds", ascending=False)
-                tags_names = chosen["sanitized_name"]
-
-                key = ipath.split("/")[-1].split(".")[0] + "_" + self.name
-                QData.add_tags = tags_names
-                QData.apply_filters((ipath, '', {}, {}), key, False)
-
-                tags_string = ", ".join(tags_names)
-                txtfile = Path(ipath).with_suffix(".txt")
-                with io.open(txtfile, "w", encoding="utf-8") as filename:
-                    filename.write(tags_string)
-        return images, process_images
-
-    def large_batch_interrogate(self, images, dry_run=True) -> None:
-        """ Interrogate a large batch of images. """
-
-        # init model
-        if not hasattr(self, 'model') or self.model is None:
-            self.load()
-
-        os.environ["TF_XLA_FLAGS"] = '--tf_xla_auto_jit=2 '\
-                                     '--tf_xla_cpu_global_jit'
-        # Reduce logging
-        # os.environ["TF_CPP_MIN_LOG_LEVEL"] = "1"
-
-        import tensorflow as tf
-
-        from tagger.generator.tf_data_reader import DataGenerator
-
-        # tensorflow maps nearly all vram by default, so we limit this
-        # https://www.tensorflow.org/guide/gpu#limiting_gpu_memory_growth
-        # TODO: only run on the first run
-        gpus = tf.config.experimental.list_physical_devices("GPU")
-        if gpus:
-            for device in gpus:
-                try:
-                    tf.config.experimental.set_memory_growth(device, True)
-                except RuntimeError as err:
-                    print(err)
-
-        if dry_run:  # dry run
-            height, width = 224, 224
-            process_images = self.dry_run(images)
-        else:
-            _, height, width, _ = self.model.inputs[0].shape
-
-            @tf.function
-            def pred_model(model):
-                return self.model(model, training=False)
-
-            process_images = self.run(images, pred_model)
-
-        generator = DataGenerator(
-            file_list=images, target_height=height, target_width=width,
-            batch_size=getattr(shared.opts, 'tagger_batch_size', 1024)
-        ).gen_ds()
-
-        orig_add_tags = QData.add_tags
-        for filepaths, image_list in tqdm(generator):
-            process_images(filepaths, image_list)
-        QData.add_tag = orig_add_tags
-        del os.environ["TF_XLA_FLAGS"]
 
 
 class MLDanbooruInterrogator(Interrogator):
@@ -605,35 +376,29 @@ class MLDanbooruInterrogator(Interrogator):
         self.model_path = model_path
         self.tags_path = tags_path
         self.repo_id = repo_id
-        self.tags = None
-        self.model = None
 
-    def download(self) -> Tuple[str, str]:
-        print(f"Loading {self.name} model file from {self.repo_id}")
+    def download(self, filename: str) -> str:
         cache = getattr(shared.opts, 'tagger_hf_cache_dir', Its.hf_cache)
+        return hf_hub_download(
+            repo_id=self.repo_id,
+            filename=filename,
+            cache_dir=cache
+        )
 
-        model_path = hf_hub_download(
-            repo_id=self.repo_id,
-            filename=self.model_path,
-            cache_dir=cache
-        )
-        tags_path = hf_hub_download(
-            repo_id=self.repo_id,
-            filename=self.tags_path,
-            cache_dir=cache
-        )
-        return model_path, tags_path
+    def load_tags(self) -> None:
+        with open(self.download(self.tags_path), 'r',
+                  encoding='utf-8') as filen:
+            self.tags = json.load(filen)
 
     def load(self) -> None:
-        model_path, tags_path = self.download()
+        if self.tags is None:
+            self.load_tags()
 
-        ort = get_onnxrt()
-        providers = get_onnxrt_providers(ort)
-        self.model = ort.InferenceSession(model_path, providers=providers)
-        print(f'Loaded {self.name} model from {model_path} ({providers[0]})')
+        print(f"Loading {self.name} model file from {self.repo_id}")
+        model_path = self.download(self.model_path)
 
-        with open(tags_path, 'r', encoding='utf-8') as filen:
-            self.tags = json.load(filen)
+        self.model, device = create_session(model_path)
+        print(f'Loaded {self.name} model from {model_path} ({device})')
 
     def interrogate(
         self,
@@ -664,6 +429,3 @@ class MLDanbooruInterrogator(Interrogator):
 
         tags = {tag: float(conf) for tag, conf in zip(self.tags, y.flatten())}
         return {}, tags
-
-    def large_batch_interrogate(self, images: List, dry_run=False) -> str:
-        raise NotImplementedError()

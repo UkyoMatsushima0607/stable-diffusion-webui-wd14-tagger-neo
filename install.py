@@ -4,8 +4,7 @@ from launch import is_installed, run_pip  # pylint: disable=import-error
 NAME = "WD14-tagger"
 
 # import name -> pip package. Everything else the tagger needs ships with
-# Forge Neo itself. tensorflow and deepdanbooru are only needed for
-# DeepDanbooru projects and are installed on first use of such a model.
+# Forge Neo itself.
 REQS = {
     "jsonschema": "jsonschema",
     "pandas": "pandas",
