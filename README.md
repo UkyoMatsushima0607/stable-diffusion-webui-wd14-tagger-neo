@@ -42,7 +42,9 @@ In the *Batch from directory* tab, enter the directory and press *Interrogate*. 
 
 With *Save to tags files* ticked, a `.txt` file with the tags is written for every image, next to the image or under *Output directory* if you fill that in. The shown result is the average over all images. Images that look like duplicates are listed in the *Gallery* tab.
 
-The images are read and resized in several threads, and the WD v3 models get several images at once (8, see the *Settings* tab). On an RTX 4090 that took 200 images of about a megapixel from 12 to about 100 images per second with WD EVA02 Large v3.
+The images are read and resized in several threads while the model works. On an RTX 4090 that took 200 images of about a megapixel from 14 to 30 images per second with WD EVA02 Large v3, and from 15 to 59 with WD14 MOAT v2.
+
+The WD v3 models can also be given several images at once, see *Images the model is given at once* in the *Settings* tab. That gains little and costs video memory: with WD EVA02 Large v3, 4 images at once were 10% faster than 1 and took 3 GB instead of 2 GB; 8 at once were no faster than 4 and took 4.8 GB.
 
 ### Settings on the tab
 
@@ -73,7 +75,7 @@ Under *Settings* -> *Tagger*:
 | --- | --- |
 | Tag file output format. `[name]`, `[extension]`, `[hash:<algorithm>]` and `[output_extension]` are replaced. | `[name].[output_extension]` |
 | Maximum number of tags to be shown in the UI | 100 |
-| Images the model is given at once, for a directory of images. Only the WD v3 models take more than one; lower it if the GPU runs out of memory. | 8 |
+| Images the model is given at once, for a directory of images. Only the WD v3 models take more than one; more is a little faster and takes more video memory. | 1 |
 | Glob recursively with input directory pattern | on |
 | Auto load and save JSON database: keeps the confidences of a batch in a `db.json` in its output directory, so that a later run does not need the model again | off |
 | Store images in database | off |
@@ -195,6 +197,7 @@ Removed:
 - **DeepDanbooru models** and everything that needed TensorFlow, including the *huge batch query* mode and the `--deepdanbooru-projects-path` option. The tagger only runs ONNX models now, and no longer installs TensorFlow.
 - **The queue of the API** (`queue` and `name_in_queue`). An interrogation is one request with one response.
 - The WD14 v1 models.
+- The `shell_scripts` folder and the contribution guide of the original.
 
 Changed in behavior:
 
@@ -211,7 +214,9 @@ Added:
 - The WD v3 models.
 - The *Tags* box with a copy button.
 - `character_threshold` in the API.
-- A directory of images is processed several images at a time.
+- A directory of images is read in several threads, which makes it two to four times as fast.
+- Every browser session has its own results. In the original two tabs or two users shared one, and saw and changed each other's.
+- Tests that run without the WebUI: `python -m unittest discover -s tests -t .`
 - *Character tags first* and *Add the rating as a tag*.
 
 ## Credits

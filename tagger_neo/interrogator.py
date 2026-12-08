@@ -15,7 +15,7 @@ from huggingface_hub import hf_hub_download
 
 from modules import shared
 from tagger_neo import settings  # pylint: disable=import-error
-from tagger_neo.uiset import QData, IOData  # pylint: disable=import-error
+from tagger_neo.uiset import IOData, Session  # pylint: disable=import-error
 from . import dbimutils  # pylint: disable=import-error # noqa
 
 Its = settings.InterrogatorSettings
@@ -57,14 +57,20 @@ def get_onnxrt_providers(ort) -> List:
     providers = []
     if not use_cpu and 'CUDAExecutionProvider' in \
             ort.get_available_providers():
-        if gpu_id == 0:
-            # the default; with options onnxruntime logs a warning about
-            # plugin devices on every load
-            providers.append('CUDAExecutionProvider')
-        else:
-            providers.append(('CUDAExecutionProvider', {'device_id': gpu_id}))
+        # By default onnxruntime doubles what it takes from the video memory
+        # each time it runs short, and never gives it back: with batches
+        # that went up to all of the memory of the card, for a model that
+        # needs a few GB.
+        options = {'arena_extend_strategy': 'kSameAsRequested'}
+        if gpu_id != 0:
+            options['device_id'] = gpu_id
+        providers.append(('CUDAExecutionProvider', options))
     providers.append('CPUExecutionProvider')
     return providers
+
+
+def uses_gpu(providers: List) -> bool:
+    return providers[0] != 'CPUExecutionProvider'
 
 
 def create_session(model_path: str):
@@ -72,7 +78,7 @@ def create_session(model_path: str):
     import onnxruntime as ort
     providers = get_onnxrt_providers(ort)
 
-    if providers[0] != 'CPUExecutionProvider' and \
+    if uses_gpu(providers) and \
             hasattr(ort, 'preload_dlls') and 'torch' not in sys.modules:
         # onnxruntime-gpu does not ship CUDA and cuDNN: this finds the ones
         # of the nvidia wheels. In the webui torch is imported and has
@@ -85,7 +91,7 @@ def create_session(model_path: str):
     session = ort.InferenceSession(model_path, providers=providers)
     device = session.get_providers()[0].replace('ExecutionProvider', '')
 
-    if providers[0] != 'CPUExecutionProvider' and device == 'CPU':
+    if uses_gpu(providers) and device == 'CPU':
         # onnxruntime falls back by itself, with the reason in the log above
         print('WD14 tagger: the CUDA provider of onnxruntime could not be '
               'used, running on the CPU instead. onnxruntime-gpu needs the '
@@ -95,15 +101,8 @@ def create_session(model_path: str):
 
 
 class Interrogator:
-    """ Interrogator class for tagger """
-    # the raw input and output.
-    # set by the ui right before each interrogation
-    input = {
-        "cumulative": False,
-        "unload_after": False,
-    }
-    # the last result, for the search field to filter
-    output = None
+    """ Interrogator class for tagger. It holds the model, which is shared;
+    what is asked and the results are in the Session of the caller. """
 
     @staticmethod
     def load_image(path: str) -> Image:
@@ -148,8 +147,11 @@ class Interrogator:
     def predict_all(self, arrays: List[ndarray]) -> List[Confidences]:
         """ predict(), that falls back to one image at a time """
         if len(arrays) > 1 and not self.single_only:
+            # the last images of a directory, filled up to a whole batch: a
+            # model that gets the same number each time needs less memory
+            fill = [arrays[-1]] * (self.batch_size() - len(arrays))
             try:
-                return self.predict(stack(arrays))
+                return self.predict(stack(arrays + fill))[:len(arrays)]
             except Exception as err:  # pylint: disable=broad-except
                 print(f'WD14 tagger: {self.name} failed on {len(arrays)} '
                       f'images at once, continuing one by one: {err}')
@@ -185,44 +187,47 @@ class Interrogator:
 
         return unloaded
 
-    def prepare_filters(self) -> None:
+    def prepare_filters(self, session: Session) -> None:
         """ character tags have their own threshold, also for results that
         come from db.json without the model being loaded """
         if self.tags is None:
             self.load_tags()
-        QData.character_tags.update(self.character_tags())
+        session.query.character_tags.update(self.character_tags())
 
-    def interrogate_image(self, image: Image) -> None:
+    def interrogate_image(self, image: Image, session: Session) -> None:
+        query = session.query
         sha = IOData.get_bytes_hash(image.tobytes())
-        QData.clear(1 - Interrogator.input["cumulative"])
-        self.prepare_filters()
+        query.clear(1 - session.cumulative)
+        self.prepare_filters(session)
 
         fi_key = sha + self.name
         count = 0
 
-        if fi_key in QData.query:
+        if fi_key in query.query:
             # this file was already queried for this interrogator.
-            QData.single_data(fi_key)
+            query.single_data(fi_key)
         else:
             # single process
             count += 1
             data = ('', '', fi_key) + self.interrogate(image)
             # When drag-dropping an image, the path [0] is not known
-            if Interrogator.input["unload_after"]:
+            if session.unload_after:
                 self.unload()
 
-            QData.apply_filters(data)
+            query.apply_filters(data)
 
-        for got in QData.in_db.values():
-            QData.apply_filters(got)
+        for got in query.in_db.values():
+            query.apply_filters(got)
 
-        Interrogator.output = QData.finalize(count)
+        session.output = query.finalize(count)
 
-    def prepare_image(self, index: int) -> Optional[Tuple[str, ndarray]]:
+    def prepare_image(
+        self, index: int, session: Session
+    ) -> Optional[Tuple[str, ndarray]]:
         """ everything for an image of a batch that does not need the model:
         read it, hash it and, if it was not interrogated before, preprocess
         it. Runs in a worker thread. Returns None if it can not be read. """
-        entry = IOData.paths[index]
+        entry = session.io.paths[index]
         path = entry[0]
         image = None
         try:
@@ -247,7 +252,7 @@ class Interrogator:
                 if getattr(shared.opts, 'tagger_store_images', False):
                     entry.append(image)
 
-            if image_hash + self.name in QData.query:
+            if image_hash + self.name in session.query.query:
                 # this file was already queried for this interrogator.
                 return image_hash, None
 
@@ -262,16 +267,18 @@ class Interrogator:
             print(f'{path} could not be read: {err}')
             return None
 
-    def batch_interrogate(self) -> None:
+    def batch_interrogate(self, session: Session) -> None:
         """ Interrogate all images in the input list. Worker threads read and
         resize the images, this thread hands them to the model several at a
         time and stores the results in the order of the list. """
-        QData.clear(1 - Interrogator.input["cumulative"])
-        self.prepare_filters()
+        query = session.query
+        paths = session.io.paths
+        query.clear(1 - session.cumulative)
+        self.prepare_filters(session)
 
         verb = getattr(shared.opts, 'tagger_verbose', True)
-        count = len(QData.query)
-        total = len(IOData.paths)
+        count = len(query.query)
+        total = len(paths)
 
         # images waiting for the model: (path, tags file, key, array)
         waiting = []
@@ -292,9 +299,9 @@ class Interrogator:
                                data[3].items()), key=lambda x: x[0])
                     sorted_tags = ','.join(
                         f'({k},{v:.1f})' for (k, v) in no_floats)
-                    QData.image_dups[sorted_tags].add(abspath)
-                    QData.apply_filters(data)
-                    QData.had_new = True
+                    query.image_dups[sorted_tags].add(abspath)
+                    query.apply_filters(data)
+                    query.had_new = True
                 progress.update(len(waiting))
                 waiting.clear()
 
@@ -306,7 +313,7 @@ class Interrogator:
                 ahead = PREPARE_THREADS + 2 * self.batch_size()
                 while submitted < total and len(prepared) < ahead:
                     prepared.append((submitted, pool.submit(
-                        self.prepare_image, submitted)))
+                        self.prepare_image, submitted, session)))
                     submitted += 1
                 if not prepared:
                     break
@@ -318,8 +325,8 @@ class Interrogator:
                     continue
 
                 image_hash, array = got
-                path, out_path = IOData.paths[index][:2]
-                QData.image_dups[image_hash].add(path)
+                path, out_path = paths[index][:2]
+                query.image_dups[image_hash].add(path)
                 abspath = str(path.absolute())
                 fi_key = image_hash + self.name
 
@@ -328,10 +335,10 @@ class Interrogator:
                     # this one is found below
                     flush()
 
-                if fi_key in QData.query:
+                if fi_key in query.query:
                     # this file was already queried and stored
-                    i = QData.get_index(fi_key, abspath)
-                    QData.in_db[(i, abspath)] = (abspath, out_path, '', {}, {})
+                    i = query.get_index(fi_key, abspath)
+                    query.in_db[(i, abspath)] = (abspath, out_path, '', {}, {})
                     progress.update(1)
                 else:
                     waiting.append((abspath, out_path, fi_key, array))
@@ -339,11 +346,11 @@ class Interrogator:
                         flush()
             flush()
 
-        if Interrogator.input["unload_after"]:
+        if session.unload_after:
             self.unload()
 
-        count = len(QData.query) - count
-        Interrogator.output = QData.finalize_batch(count)
+        count = len(query.query) - count
+        session.output = query.finalize_batch(count)
 
 
 class WaifuDiffusionInterrogator(Interrogator):
@@ -421,7 +428,7 @@ class WaifuDiffusionInterrogator(Interrogator):
                 isinstance(self.model.get_inputs()[0].shape[0], int):
             # the v2 models take one image, the v3 models any number
             return 1
-        return max(1, int(getattr(shared.opts, 'tagger_batch_size', 8)))
+        return max(1, int(getattr(shared.opts, 'tagger_batch_size', 1)))
 
     def preprocess(self, image: Image) -> ndarray:
         # code for converting the image and running the model is taken from the

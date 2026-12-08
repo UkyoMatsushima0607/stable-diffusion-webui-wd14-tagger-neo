@@ -38,19 +38,28 @@ ItRetTP = Tuple[
 ]
 
 
-class IOData:
-    """ data class for input and output paths """
-    last_state = None
-    base_dir = None
-    base_dir_last = None
-    output_root = None
-    paths: List[List[str]] = []
-    save_tags = True
-    err: Set[str] = set()
+def new_tags_file() -> Dict[str, float]:
+    """ the tags of one tags file; not a lambda, the state of a session is
+    copied for each new session """
+    return defaultdict(float)
 
-    @classmethod
-    def error_msg(cls) -> str:
-        return "Errors:<ul>" + ''.join(f'<li>{x}</li>' for x in cls.err) + \
+
+class IOData:
+    """ the input and output paths of a batch, for one session """
+
+    def __init__(self, query: 'QData') -> None:
+        # the cached interrogations that go with these paths
+        self.query = query
+        self.last_state = None
+        self.base_dir = None
+        self.base_dir_last = None
+        self.output_root = None
+        self.paths: List[List[str]] = []
+        self.save_tags = True
+        self.err: Set[str] = set()
+
+    def error_msg(self) -> str:
+        return "Errors:<ul>" + ''.join(f'<li>{x}</li>' for x in self.err) + \
                "</ul>"
 
     @staticmethod
@@ -59,23 +68,21 @@ class IOData:
         # Note: the checksum from an image is not the same as from file
         return sha256(data).hexdigest()
 
-    @classmethod
-    def get_hashes(cls) -> Set[str]:
+    def get_hashes(self) -> Set[str]:
         """ get hashes of all files """
         ret = set()
-        for entries in cls.paths:
+        for entries in self.paths:
             if len(entries) == 4:
                 ret.add(entries[3])
             else:
                 # if there is no checksum, calculate it
                 image = Image.open(entries[0])
-                checksum = cls.get_bytes_hash(image.tobytes())
+                checksum = self.get_bytes_hash(image.tobytes())
                 entries.append(checksum)
                 ret.add(checksum)
         return ret
 
-    @classmethod
-    def update(cls, input_glob: str, output_dir: str, save_tags: bool) -> None:
+    def update(self, input_glob: str, output_dir: str, save_tags: bool) -> None:
         """ set the input and output paths for batch mode, from what is in
         the ui at the moment of the interrogation """
         input_glob = input_glob.strip()
@@ -94,9 +101,9 @@ class IOData:
         base_dir = base_dir.split(os.sep + '*').pop(0)
         msg = 'Invalid input directory'
         if not os.path.isdir(base_dir):
-            cls.err.add(msg)
+            self.err.add(msg)
             return
-        cls.err.discard(msg)
+        self.err.discard(msg)
 
         recursive = getattr(shared.opts, 'tagger_batch_recursive', True)
         path_mtimes = []
@@ -116,233 +123,231 @@ class IOData:
         state = files + (output_root, save_tags)
 
         # interrogating in a directory with no pics, still flush the cache
-        if len(paths) > 0 and cls.last_state == state:
+        if len(paths) > 0 and self.last_state == state:
             print('No changed images')
             return
 
-        if cls.last_state is None or cls.last_state[:3] != files:
+        if self.last_state is None or self.last_state[:3] != files:
             # the cached interrogations were of other files
-            QData.clear(2)
-            QData.read_json(output_root)
-        elif cls.output_root != output_root:
+            self.query.clear(2)
+            self.query.read_json(output_root)
+        elif self.output_root != output_root:
             # same images, but db.json is kept in the output directory
-            QData.read_json(output_root)
+            self.query.read_json(output_root)
 
-        cls.last_state = state
-        cls.output_root = output_root
-        cls.base_dir_last = Path(base_dir).parts[-1]
-        cls.base_dir = base_dir
-        cls.save_tags = save_tags
+        self.last_state = state
+        self.output_root = output_root
+        self.base_dir_last = Path(base_dir).parts[-1]
+        self.base_dir = base_dir
+        self.save_tags = save_tags
 
         print(f'found {len(paths)} image(s)')
-        cls.set_batch_io(paths)
+        self.set_batch_io(paths)
 
-    @classmethod
-    def set_batch_io(cls, paths: List[str]) -> None:
+    def set_batch_io(self, paths: List[str]) -> None:
         """ set input and output paths for batch mode """
         checked_dirs = set()
-        cls.paths = []
+        self.paths = []
         for path in paths:
             path = Path(path)
-            if not cls.save_tags:
-                cls.paths.append([path, '', ''])
+            if not self.save_tags:
+                self.paths.append([path, '', ''])
                 continue
 
             # guess the output path
-            base_dir_last_idx = path.parts.index(cls.base_dir_last)
+            base_dir_last_idx = path.parts.index(self.base_dir_last)
             # format output filename
 
             info = tags_format.Info(path, 'txt')
             fmt = partial(lambda info, m: tags_format.parse(m, info), info)
 
             msg = 'Invalid output format'
-            cls.err.discard(msg)
+            self.err.discard(msg)
             try:
                 formatted_output_filename = tags_format.pattern.sub(
                     fmt,
                     Its.output_filename_format
                 )
             except (TypeError, ValueError):
-                cls.err.add(msg)
+                self.err.add(msg)
 
-            output_dir = cls.output_root.joinpath(
+            output_dir = self.output_root.joinpath(
                 *path.parts[base_dir_last_idx + 1:]).parent
 
             tags_out = output_dir.joinpath(formatted_output_filename)
 
             if output_dir in checked_dirs:
-                cls.paths.append([path, tags_out, ''])
+                self.paths.append([path, tags_out, ''])
             else:
                 checked_dirs.add(output_dir)
                 if os.path.exists(output_dir):
                     msg = 'output_dir: not a directory.'
                     if os.path.isdir(output_dir):
-                        cls.paths.append([path, tags_out, ''])
-                        cls.err.discard(msg)
+                        self.paths.append([path, tags_out, ''])
+                        self.err.discard(msg)
                     else:
-                        cls.err.add(msg)
+                        self.err.add(msg)
                 else:
-                    cls.paths.append([path, tags_out, output_dir])
+                    self.paths.append([path, tags_out, output_dir])
 
 
 class QData:
-    """ Query data: contains parameters for the query """
-    add_tags = []
-    keep_tags = set()
-    exclude_tags = []
-    search_tags = {}
-    replace_tags = []
+    """ Query data: the parameters of a query and its results, for one
+    session """
+    # the defaults, also of the sliders on the tab
     threshold = 0.35
     # tags that name a character need more confidence than general tags
     char_threshold = 0.85
-    character_tags: Set[str] = set()
-    # the character tags as they are shown, after correct_tag()
-    character_shown: Set[str] = set()
-    # character tags before the other tags, in the tags box and tags files
-    char_first = False
-    # the most likely rating as the last tag
-    add_rating = False
-    rating_tag = ''
-    file_ratings: Dict[Path, Tuple[str, float]] = {}
     tag_frac_threshold = 0.05
     count_threshold = 100
 
-    # read from db.json, update with what should be written to db.json:
-    json_db = None
-    weighed = (defaultdict(list), defaultdict(list))
-    query = {}
+    def __init__(self) -> None:
+        self.add_tags = []
+        self.keep_tags = set()
+        self.exclude_tags = []
+        self.search_tags = {}
+        self.replace_tags = []
+        self.character_tags: Set[str] = set()
+        # the character tags as they are shown, after correct_tag()
+        self.character_shown: Set[str] = set()
+        # character tags before the other tags, in the tags box and files
+        self.char_first = False
+        # the most likely rating as the last tag
+        self.add_rating = False
+        self.rating_tag = ''
+        self.file_ratings: Dict[Path, Tuple[str, float]] = {}
 
-    # representing the (cumulative) current interrogations
-    ratings = defaultdict(float)
-    tags = defaultdict(list)
-    discarded_tags = defaultdict(list)
-    # results that were stored before, by (index in the db, path): identical
-    # images share an index, and each still gets its tags file
-    in_db = {}
-    for_tags_file = defaultdict(lambda: defaultdict(float))
+        # read from db.json, update with what should be written to db.json:
+        self.json_db = None
+        self.weighed = (defaultdict(list), defaultdict(list))
+        self.query = {}
 
-    had_new = False
-    err = set()
-    image_dups = defaultdict(set)
+        # representing the (cumulative) current interrogations
+        self.ratings = defaultdict(float)
+        self.tags = defaultdict(list)
+        self.discarded_tags = defaultdict(list)
+        # results that were stored before, by (index in the db, path):
+        # identical images share an index, and each still gets its tags file
+        self.in_db = {}
+        self.for_tags_file = defaultdict(new_tags_file)
 
-    @classmethod
+        self.had_new = False
+        self.err = set()
+        self.image_dups = defaultdict(set)
+
     def update_settings(
-        cls, threshold: float, char_threshold: float,
+        self, threshold: float, char_threshold: float,
         tag_frac_threshold: float, char_first: bool, add_rating: bool,
         tag_inputs: Dict[str, str]
     ) -> None:
         """ take over the settings of the ui for the next interrogation.
         Everything is rebuilt, nothing is left from an earlier one. """
-        cls.threshold = float(threshold)
-        cls.char_threshold = float(char_threshold)
-        cls.tag_frac_threshold = float(tag_frac_threshold)
-        cls.char_first = bool(char_first)
-        cls.add_rating = bool(add_rating)
+        self.threshold = float(threshold)
+        self.char_threshold = float(char_threshold)
+        self.tag_frac_threshold = float(tag_frac_threshold)
+        self.char_first = bool(char_first)
+        self.add_rating = bool(add_rating)
         # read here so that a change in the settings tab applies right away
-        cls.count_threshold = int(
+        self.count_threshold = int(
             getattr(shared.opts, 'tagger_count_threshold', 100))
 
-        cls.err = set()
-        cls.add_tags = []
-        cls.keep_tags = set()
-        cls.exclude_tags = []
-        cls.search_tags = {}
-        cls.replace_tags = []
+        self.err = set()
+        self.add_tags = []
+        self.keep_tags = set()
+        self.exclude_tags = []
+        self.search_tags = {}
+        self.replace_tags = []
         # in this order every pair of lists is checked for conflicts once,
         # when the second one of the pair is filled
         for key in ('add', 'keep', 'exclude', 'search', 'replace'):
-            getattr(cls, 'update_' + key)(tag_inputs.get(key, '').strip())
+            getattr(self, 'update_' + key)(tag_inputs.get(key, '').strip())
 
-    @classmethod
-    def clear(cls, mode: int) -> None:
+    def clear(self, mode: int) -> None:
         """ clear tags and ratings """
-        cls.tags.clear()
-        cls.discarded_tags.clear()
-        cls.ratings.clear()
-        cls.for_tags_file.clear()
-        cls.file_ratings.clear()
-        cls.character_shown.clear()
-        cls.rating_tag = ''
+        self.tags.clear()
+        self.discarded_tags.clear()
+        self.ratings.clear()
+        self.for_tags_file.clear()
+        self.file_ratings.clear()
+        self.character_shown.clear()
+        self.rating_tag = ''
         if mode > 0:
-            cls.in_db.clear()
-            cls.image_dups.clear()
+            self.in_db.clear()
+            self.image_dups.clear()
         if mode > 1:
-            cls.json_db = None
-            cls.weighed = (defaultdict(list), defaultdict(list))
-            cls.query = {}
+            self.json_db = None
+            self.weighed = (defaultdict(list), defaultdict(list))
+            self.query = {}
         if mode > 2:
-            cls.add_tags = []
-            cls.keep_tags = set()
-            cls.exclude_tags = []
-            cls.search_tags = {}
-            cls.replace_tags = []
+            self.add_tags = []
+            self.keep_tags = set()
+            self.exclude_tags = []
+            self.search_tags = {}
+            self.replace_tags = []
 
-    @classmethod
-    def test_add(cls, tag: str, current: str, incompatible: list) -> None:
+    def test_add(self, tag: str, current: str, incompatible: list) -> None:
         """ check if there are incompatible collections """
         msg = f'Empty tag in {current} tags'
         if tag == '':
-            cls.err.add(msg)
+            self.err.add(msg)
             return
-        cls.err.discard(msg)
+        self.err.discard(msg)
         for bad in incompatible:
             if current < bad:
                 msg = f'"{tag}" is both in {bad} and {current} tags'
             else:
                 msg = f'"{tag}" is both in {current} and {bad} tags'
-            attr = getattr(cls, bad + '_tags')
+            attr = getattr(self, bad + '_tags')
             if bad == 'search':
                 for rex in attr.values():
                     if rex.match(tag):
-                        cls.err.add(msg)
+                        self.err.add(msg)
                         return
             elif bad in 'exclude':
                 if any(rex.match(tag) for rex in attr):
-                    cls.err.add(msg)
+                    self.err.add(msg)
                     return
             else:
                 if tag in attr:
-                    cls.err.add(msg)
+                    self.err.add(msg)
                     return
 
-        attr = getattr(cls, current + '_tags')
+        attr = getattr(self, current + '_tags')
         if current in ['add', 'replace']:
             attr.append(tag)
         elif current == 'keep':
             attr.add(tag)
         else:
-            rex = cls.compile_rex(tag)
+            rex = self.compile_rex(tag)
             if rex:
                 if current == 'exclude':
                     attr.append(rex)
                 elif current == 'search':
                     attr[len(attr)] = rex
             else:
-                cls.err.add(f'empty regex in {current} tags')
+                self.err.add(f'empty regex in {current} tags')
 
-    @classmethod
-    def update_keep(cls, keep: str) -> None:
-        cls.keep_tags = set()
+    def update_keep(self, keep: str) -> None:
+        self.keep_tags = set()
         if keep == '':
             return
         un_re = re_comp(r' keep(?: and \w+)? tags')
-        cls.err = {err for err in cls.err if not un_re.search(err)}
+        self.err = {err for err in self.err if not un_re.search(err)}
         for tag in map(str.strip, keep.split(',')):
-            cls.test_add(tag, 'keep', ['exclude', 'search'])
+            self.test_add(tag, 'keep', ['exclude', 'search'])
 
-    @classmethod
-    def update_add(cls, add: str) -> None:
-        cls.add_tags = []
+    def update_add(self, add: str) -> None:
+        self.add_tags = []
         if add == '':
             return
         un_re = re_comp(r' add(?: and \w+)? tags')
-        cls.err = {err for err in cls.err if not un_re.search(err)}
+        self.err = {err for err in self.err if not un_re.search(err)}
         for tag in map(str.strip, add.split(',')):
-            cls.test_add(tag, 'add', ['exclude', 'search'])
+            self.test_add(tag, 'add', ['exclude', 'search'])
 
         # silently raise count threshold to avoid issue in apply_filters
-        if len(cls.add_tags) > cls.count_threshold:
-            cls.count_threshold = len(cls.add_tags)
+        if len(self.add_tags) > self.count_threshold:
+            self.count_threshold = len(self.add_tags)
 
     @staticmethod
     def compile_rex(rex: str) -> Optional:
@@ -354,70 +359,65 @@ class QData:
             rex = rex[:-1]
         return re_comp('^'+rex+'$', flags=IGNORECASE)
 
-    @classmethod
-    def update_exclude(cls, exclude: str) -> None:
-        cls.exclude_tags = []
+    def update_exclude(self, exclude: str) -> None:
+        self.exclude_tags = []
         if exclude == '':
             return
         un_re = re_comp(r' exclude(?: and \w+)? tags')
-        cls.err = {err for err in cls.err if not un_re.search(err)}
+        self.err = {err for err in self.err if not un_re.search(err)}
         for excl in map(str.strip, exclude.split(',')):
             incompatible = ['add', 'keep', 'search', 'replace']
-            cls.test_add(excl, 'exclude', incompatible)
+            self.test_add(excl, 'exclude', incompatible)
 
-    @classmethod
-    def update_search(cls, search_str: str) -> None:
-        cls.search_tags = {}
+    def update_search(self, search_str: str) -> None:
+        self.search_tags = {}
         if search_str == '':
             return
         un_re = re_comp(r' search(?: and \w+)? tags')
-        cls.err = {err for err in cls.err if not un_re.search(err)}
+        self.err = {err for err in self.err if not un_re.search(err)}
         for rex in map(str.strip, search_str.split(',')):
             incompatible = ['add', 'keep', 'exclude', 'replace']
-            cls.test_add(rex, 'search', incompatible)
+            self.test_add(rex, 'search', incompatible)
 
         msg = 'Unequal number of search and replace tags'
-        if len(cls.search_tags) != len(cls.replace_tags):
-            cls.err.add(msg)
+        if len(self.search_tags) != len(self.replace_tags):
+            self.err.add(msg)
         else:
-            cls.err.discard(msg)
+            self.err.discard(msg)
 
-    @classmethod
-    def update_replace(cls, replace: str) -> None:
-        cls.replace_tags = []
+    def update_replace(self, replace: str) -> None:
+        self.replace_tags = []
         if replace == '':
             return
         un_re = re_comp(r' replace(?: and \w+)? tags')
-        cls.err = {err for err in cls.err if not un_re.search(err)}
+        self.err = {err for err in self.err if not un_re.search(err)}
         for repl in map(str.strip, replace.split(',')):
-            cls.test_add(repl, 'replace', ['exclude', 'search'])
+            self.test_add(repl, 'replace', ['exclude', 'search'])
         msg = 'Unequal number of search and replace tags'
-        if len(cls.search_tags) != len(cls.replace_tags):
-            cls.err.add(msg)
+        if len(self.search_tags) != len(self.replace_tags):
+            self.err.add(msg)
         else:
-            cls.err.discard(msg)
+            self.err.discard(msg)
 
-    @classmethod
-    def get_i_wt(cls, stored: int) -> Tuple[int, float]:
+    def get_i_wt(self, stored: int) -> Tuple[int, float]:
         """
-        in db.json or QData.weighed, the weights & increment in the list are
+        in db.json or self.weighed, the weights & increment in the list are
         encoded. Each filestamp-interrogation corresponds to an incrementing
         index. The index is above the floating point, the weight is below.
         """
         i = ceil(stored) - 1
         return i, stored - i
 
-    @classmethod
-    def read_json(cls, outdir) -> None:
-        """ read db.json if it exists, validate it, and update cls """
-        cls.json_db = None
+    def read_json(self, outdir) -> None:
+        """ read db.json if it exists, validate it, and update self """
+        self.json_db = None
         if getattr(shared.opts, 'tagger_auto_serde_json', False):
-            cls.json_db = outdir.joinpath('db.json')
-            if cls.json_db.is_file():
-                print(f'Reading {cls.json_db}')
-                cls.had_new = False
-                msg = f'Error reading {cls.json_db}'
-                cls.err.discard(msg)
+            self.json_db = outdir.joinpath('db.json')
+            if self.json_db.is_file():
+                print(f'Reading {self.json_db}')
+                self.had_new = False
+                msg = f'Error reading {self.json_db}'
+                self.err.discard(msg)
                 # validate json using either json_schema/db_jon_v1_schema.json
                 # or json_schema/db_jon_v2_schema.json
 
@@ -425,70 +425,65 @@ class QData:
                     'json_schema', 'db_json_v1_schema.json'
                 )
                 try:
-                    data = loads(cls.json_db.read_text())
+                    data = loads(self.json_db.read_text())
                     validate(data, loads(schema.read_text()))
 
                     # convert v2 back to v1
                     if "meta" in data:
-                        cls.had_new = True  # <- force write for v2 -> v1
+                        self.had_new = True  # <- force write for v2 -> v1
                 except (ValidationError, IndexError) as err:
                     print(f'{msg}: {repr(err)}')
-                    cls.err.add(msg)
+                    self.err.add(msg)
                     data = {"query": {}, "tag": [], "rating": []}
 
-                cls.query = data["query"]
-                cls.weighed = (
+                self.query = data["query"]
+                self.weighed = (
                     defaultdict(list, data["rating"]),
                     defaultdict(list, data["tag"])
                 )
-                print(f'Read {cls.json_db}: {len(cls.query)} interrogations, '
-                      f'{len(cls.tags)} tags.')
+                print(f'Read {self.json_db}: {len(self.query)} interrogations, '
+                      f'{len(self.tags)} tags.')
 
-    @classmethod
-    def write_json(cls) -> None:
+    def write_json(self) -> None:
         """ write db.json """
-        if cls.json_db is not None:
+        if self.json_db is not None:
             data = {
-                "rating": cls.weighed[0],
-                "tag": cls.weighed[1],
-                "query": cls.query,
+                "rating": self.weighed[0],
+                "tag": self.weighed[1],
+                "query": self.query,
             }
-            cls.json_db.write_text(dumps(data, indent=2))
-            print(f'Wrote {cls.json_db}: {len(cls.query)} interrogations, '
-                  f'{len(cls.tags)} tags.')
+            self.json_db.write_text(dumps(data, indent=2))
+            print(f'Wrote {self.json_db}: {len(self.query)} interrogations, '
+                  f'{len(self.tags)} tags.')
 
-    @classmethod
-    def get_index(cls, fi_key: str, path='') -> int:
+    def get_index(self, fi_key: str, path='') -> int:
         """ get index for filestamp-interrogator """
-        if path and path != cls.query[fi_key][0]:
-            if cls.query[fi_key][0] != '':
+        if path and path != self.query[fi_key][0]:
+            if self.query[fi_key][0] != '':
                 print(f'Dup or rename: Identical checksums for {path}\n'
-                      f'and: {cls.query[fi_key][0]} (path updated)')
-                cls.had_new = True
-            cls.query[fi_key] = (path, cls.query[fi_key][1])
+                      f'and: {self.query[fi_key][0]} (path updated)')
+                self.had_new = True
+            self.query[fi_key] = (path, self.query[fi_key][1])
 
-        return cls.query[fi_key][1]
+        return self.query[fi_key][1]
 
-    @classmethod
-    def single_data(cls, fi_key: str) -> None:
+    def single_data(self, fi_key: str) -> None:
         """ get tags and ratings for filestamp-interrogator """
-        index = cls.query.get(fi_key)[1]
+        index = self.query.get(fi_key)[1]
         data = ({}, {})
         for j in range(2):
-            for ent, lst in cls.weighed[j].items():
-                for i, val in map(cls.get_i_wt, lst):
+            for ent, lst in self.weighed[j].items():
+                for i, val in map(self.get_i_wt, lst):
                     if i == index:
                         data[j][ent] = val
 
-        QData.in_db[(index, '')] = ('', '', '') + data
+        self.in_db[(index, '')] = ('', '', '') + data
 
-    @classmethod
-    def is_excluded(cls, ent: str) -> bool:
+    def is_excluded(self, ent: str) -> bool:
         """ check if tag is excluded """
-        return any(re_match(x, ent) for x in cls.exclude_tags)
+        return any(re_match(x, ent) for x in self.exclude_tags)
 
-    @classmethod
-    def correct_tag(cls, tag: str) -> str:
+    def correct_tag(self, tag: str) -> str:
         """ correct tag for display """
         replace_underscore = getattr(shared.opts, 'tagger_repl_us', True)
         if replace_underscore and tag not in Its.kamojis:
@@ -497,16 +492,15 @@ class QData:
         if getattr(shared.opts, 'tagger_escape', False):
             tag = re_special.sub(r'\\\1', tag)  # tag_escape_pattern
 
-        if len(cls.search_tags) == len(cls.replace_tags):
-            for i, regex in cls.search_tags.items():
+        if len(self.search_tags) == len(self.replace_tags):
+            for i, regex in self.search_tags.items():
                 if re_match(regex, tag):
-                    tag = re_sub(regex, cls.replace_tags[i], tag)
+                    tag = re_sub(regex, self.replace_tags[i], tag)
                     break
 
         return tag
 
-    @classmethod
-    def apply_filters(cls, data) -> None:
+    def apply_filters(self, data) -> None:
         """ apply filters to query data, store in db.json if required """
         # data = (path, fi_key, tags, ratings, new)
         # fi_key == '' means this is a new file or interrogation for that file
@@ -514,18 +508,18 @@ class QData:
         tags = sorted(data[4].items(), key=lambda x: x[1], reverse=True)
 
         fi_key = data[2]
-        index = len(cls.query)
+        index = len(self.query)
 
         ratings = sorted(data[3].items(), key=lambda x: x[1], reverse=True)
         # loop over ratings
         for rating, val in ratings:
             if fi_key != '':
-                cls.weighed[0][rating].append(val + index)
-            cls.ratings[rating] += val
+                self.weighed[0][rating].append(val + index)
+            self.ratings[rating] += val
         if ratings and data[1] != '':
-            cls.file_ratings[data[1]] = ratings[0]
+            self.file_ratings[data[1]] = ratings[0]
 
-        max_ct = cls.count_threshold - len(cls.add_tags)
+        max_ct = self.count_threshold - len(self.add_tags)
         count = 0
         # loop over tags with db update
         for tag, val in tags:
@@ -535,31 +529,36 @@ class QData:
                 continue
 
             if fi_key != '' and val >= 0.005:
-                cls.weighed[1][tag].append(val + index)
+                self.weighed[1][tag].append(val + index)
 
             if count < max_ct:
-                is_character = tag in cls.character_tags
-                threshold = cls.char_threshold if is_character \
-                    else cls.threshold
+                is_character = tag in self.character_tags
+                threshold = self.char_threshold if is_character \
+                    else self.threshold
                 # at 1 none pass, not even a tag the model is sure of
                 if threshold >= 1.0:
                     threshold = 2.0
-                tag = cls.correct_tag(tag)
+                if val < threshold and not self.keep_tags and \
+                   len(self.discarded_tags) >= max_ct:
+                    # Nothing below can happen to this tag. A model has
+                    # some ten thousand tags, nearly all of them end here.
+                    continue
+                tag = self.correct_tag(tag)
                 if is_character:
-                    cls.character_shown.add(tag)
-                if tag not in cls.keep_tags:
-                    if cls.is_excluded(tag) or val < threshold:
-                        if tag not in cls.add_tags and \
-                           len(cls.discarded_tags) < max_ct:
-                            cls.discarded_tags[tag].append(val)
+                    self.character_shown.add(tag)
+                if tag not in self.keep_tags:
+                    if self.is_excluded(tag) or val < threshold:
+                        if tag not in self.add_tags and \
+                           len(self.discarded_tags) < max_ct:
+                            self.discarded_tags[tag].append(val)
                         continue
                 if data[1] != '':
-                    current = cls.for_tags_file[data[1]].get(tag, 0.0)
-                    cls.for_tags_file[data[1]][tag] = min(val + current, 1.0)
+                    current = self.for_tags_file[data[1]].get(tag, 0.0)
+                    self.for_tags_file[data[1]][tag] = min(val + current, 1.0)
                 count += 1
-                if tag not in cls.add_tags:
+                if tag not in self.add_tags:
                     # those are already added
-                    cls.tags[tag].append(val)
+                    self.tags[tag].append(val)
             elif fi_key == '':
                 break
 
@@ -567,112 +566,108 @@ class QData:
             print(f'{data[0]}: {count}/{len(tags)} tags kept')
 
         if fi_key != '':
-            cls.query[fi_key] = (data[0], index)
+            self.query[fi_key] = (data[0], index)
 
-    @classmethod
-    def finalize_batch(cls, count: int) -> ItRetTP:
+    def finalize_batch(self, count: int) -> ItRetTP:
         """ finalize the batch query """
-        if cls.json_db and cls.had_new:
-            cls.write_json()
-            cls.had_new = False
+        if self.json_db and self.had_new:
+            self.write_json()
+            self.had_new = False
 
         # collect the weights per file/interrogation of the prior in db stored.
         by_index = defaultdict(list)
-        for (i, _), got in cls.in_db.items():
+        for (i, _), got in self.in_db.items():
             by_index[i].append(got)
         for index in range(2):
-            for ent, lst in cls.weighed[index].items():
-                for i, val in map(cls.get_i_wt, lst):
+            for ent, lst in self.weighed[index].items():
+                for i, val in map(self.get_i_wt, lst):
                     for got in by_index.get(i, ()):
                         got[3+index][ent] = val
 
         # process the retrieved from db and add them to the stats
-        for got in cls.in_db.values():
+        for got in self.in_db.values():
             no_floats = sorted(filter(lambda x: not isinstance(x[0], float),
                                got[3].items()), key=lambda x: x[0])
             sorted_tags = ','.join(f'({k},{v:.1f})' for (k, v) in no_floats)
-            QData.image_dups[sorted_tags].add(got[0])
-            cls.apply_filters(got)
+            self.image_dups[sorted_tags].add(got[0])
+            self.apply_filters(got)
 
         # average
-        return cls.finalize(count)
+        return self.finalize(count)
 
     @staticmethod
     def sort_tags(tags: Dict[str, float]) -> List[Tuple[str, float]]:
         """ sort tags by value, return list of tuples """
         return sorted(tags.items(), key=lambda x: x[1], reverse=True)
 
-    @classmethod
-    def order_tags(cls, tags: List[Tuple[str, float]]
+    def order_tags(self, tags: List[Tuple[str, float]]
                    ) -> List[Tuple[str, float]]:
         """ the order for the tags box and the tags files: additional tags,
         then character tags if those go first; the rest stays as it was """
-        if not cls.char_first:
+        if not self.char_first:
             return tags
 
         def rank(item) -> int:
-            if item[0] in cls.add_tags:
+            if item[0] in self.add_tags:
                 return 0
-            return 1 if item[0] in cls.character_shown else 2
+            return 1 if item[0] in self.character_shown else 2
         return sorted(tags, key=rank)
 
-    @classmethod
-    def get_image_dups(cls) -> List[str]:
+    def get_image_dups(self) -> List[str]:
         # first sort values so that those without a comma come first
-        ordered = sorted(cls.image_dups.items(), key=lambda x: ',' in x[0])
+        ordered = sorted(self.image_dups.items(), key=lambda x: ',' in x[0])
         return [str(x) for s in ordered if len(s[1]) > 1 for x in s[1]]
 
-    @classmethod
-    def finalize(cls, count: int) -> ItRetTP:
+    def finalize(self, count: int) -> ItRetTP:
         """ finalize the query, return the results """
 
-        count += len(cls.in_db)
+        count += len(self.in_db)
         if count == 0:
             return None, None, None, 'no results for query'
 
         ratings, tags, discarded_tags = {}, {}, {}
 
-        for n in cls.for_tags_file.keys():
-            for k in cls.add_tags:
-                cls.for_tags_file[n][k] = 1.0 * count
+        for n in self.for_tags_file.keys():
+            for k in self.add_tags:
+                self.for_tags_file[n][k] = 1.0 * count
 
-        for k in cls.add_tags:
+        for k in self.add_tags:
             tags[k] = 1.0
 
-        for k, lst in cls.tags.items():
+        for k, lst in self.tags.items():
             # len(!) fraction of the all interrogations was above the threshold
             fraction_of_queries = len(lst) / count
 
-            if fraction_of_queries >= cls.tag_frac_threshold:
+            if fraction_of_queries >= self.tag_frac_threshold:
                 # store the average of those interrogations sum(!) / count
                 tags[k] = sum(lst) / count
                 # trigger an event to place the tag in the active tags list
                 # replace if k interferes with html code
             else:
                 discarded_tags[k] = sum(lst) / count
-                for n in cls.for_tags_file.keys():
-                    if k in cls.for_tags_file[n]:
-                        if k not in cls.add_tags and k not in cls.keep_tags:
-                            del cls.for_tags_file[n][k]
+                for n in self.for_tags_file.keys():
+                    if k in self.for_tags_file[n]:
+                        if k not in self.add_tags and k not in self.keep_tags:
+                            del self.for_tags_file[n][k]
 
-        for k, lst in cls.discarded_tags.items():
+        for k, lst in self.discarded_tags.items():
             fraction_of_queries = len(lst) / count
             discarded_tags[k] = sum(lst) / count
 
-        for ent, val in cls.ratings.items():
+        for ent, val in self.ratings.items():
             ratings[ent] = val / count
 
-        tags = dict(cls.order_tags(list(tags.items())))
-        cls.rating_tag = ''
-        if cls.add_rating and ratings:
-            cls.rating_tag = max(ratings.items(), key=lambda x: x[1])[0]
+        tags = dict(self.order_tags(list(tags.items())))
+        self.rating_tag = ''
+        if self.add_rating and ratings:
+            self.rating_tag = max(ratings.items(), key=lambda x: x[1])[0]
 
         weighted_tags_files = getattr(shared.opts,
                                       'tagger_weighted_tags_files', False)
-        for file, remaining_tags in cls.for_tags_file.items():
-            sorted_tags = cls.order_tags(cls.sort_tags(remaining_tags))
-            if cls.add_rating and file in cls.file_ratings:
-                sorted_tags.append(cls.file_ratings[file])
+        for file, remaining_tags in self.for_tags_file.items():
+            sorted_tags = self.order_tags(self.sort_tags(remaining_tags))
+            if self.add_rating and file in self.file_ratings:
+                sorted_tags.append(self.file_ratings[file])
             if weighted_tags_files:
                 sorted_tags = [f'({k}:{v})' for k, v in sorted_tags]
             else:
@@ -680,10 +675,24 @@ class QData:
             file.write_text(', '.join(sorted_tags), encoding='utf-8')
 
         warn = ""
-        if len(QData.err) > 0:
+        if len(self.err) > 0:
             warn = "Warnings (fix and try again - it should be cheap):<ul>" + \
-                   ''.join([f'<li>{x}</li>' for x in QData.err]) + "</ul>"
+                   ''.join([f'<li>{x}</li>' for x in self.err]) + "</ul>"
 
-        if count > 1 and len(cls.get_image_dups()) > 0:
+        if count > 1 and len(self.get_image_dups()) > 0:
             warn += "There were duplicates, see gallery tab"
         return ratings, tags, discarded_tags, warn
+
+
+class Session:
+    """ Everything the tagger keeps between two clicks: the last result and
+    what is cached of a directory. Every browser session has its own (in a
+    gr.State), so two tabs or users do not see or change each other's. """
+
+    def __init__(self) -> None:
+        self.query = QData()
+        self.io = IOData(self.query)
+        self.cumulative = False
+        self.unload_after = False
+        # the last result, for the search field to filter
+        self.output: Optional[ItRetTP] = None

@@ -14,7 +14,7 @@ from modules.call_queue import wrap_gradio_gpu_call  # pylint: disable=import-er
 
 from tagger_neo import utils  # pylint: disable=import-error
 from tagger_neo.interrogator import Interrogator as It  # pylint: disable=E0401
-from tagger_neo.uiset import IOData, QData  # pylint: disable=import-error
+from tagger_neo.uiset import QData, Session  # pylint: disable=import-error
 
 TAG_INPUTS = ["add", "keep", "exclude", "search", "replace"]
 COMMON_OUTPUT = Tuple[
@@ -46,22 +46,21 @@ def unload_interrogators() -> Tuple[str]:
     for i in utils.interrogators.values():
         if i.unload():
             unloaded_models = unloaded_models + 1
-    QData.clear(1)
 
     return (f'{unloaded_models} model(s) unloaded',)
 
 
 def apply_settings(
-    threshold: float, char_threshold: float, tag_frac_threshold: float,
+    session: Session, threshold: float, char_threshold: float, tag_frac_threshold: float,
     cumulative: bool, unload_after: bool, char_first: bool, add_rating: bool,
     *tag_inputs
 ) -> None:
     """ Everything that determines the result is handed over with each
     interrogation, the server keeps no copy that could differ from what is
     on screen (after a page reload or loading a preset, for example). """
-    It.input["cumulative"] = bool(cumulative)
-    It.input["unload_after"] = bool(unload_after)
-    QData.update_settings(
+    session.cumulative = bool(cumulative)
+    session.unload_after = bool(unload_after)
+    session.query.update_settings(
         threshold, char_threshold, tag_frac_threshold,
         char_first, add_rating,
         dict(zip(TAG_INPUTS, (x or '' for x in tag_inputs)))
@@ -74,32 +73,32 @@ def find_interrogator(name: str) -> Optional[It]:
 
 
 def on_interrogate(
-    input_glob: str, output_dir: str, save_tags: bool, name: str, filt: str,
-    *settings
+    session: Session, input_glob: str, output_dir: str, save_tags: bool,
+    name: str, filt: str, *settings
 ) -> COMMON_OUTPUT:
-    apply_settings(*settings)
+    apply_settings(session, *settings)
 
     # input glob should always be rechecked for new files
-    IOData.update(input_glob or '', output_dir or '', bool(save_tags))
-    if len(IOData.err) > 0:
-        return (None,) * 6 + (IOData.error_msg(),)
+    session.io.update(input_glob or '', output_dir or '', bool(save_tags))
+    if len(session.io.err) > 0:
+        return (None,) * 6 + (session.io.error_msg(),)
 
     interrogator = find_interrogator(name)
     if interrogator is None:
         return (None,) * 6 + (f"'{html_esc(str(name))}': invalid interrogator",)
 
-    interrogator.batch_interrogate()
-    return search_filter(filt)
+    interrogator.batch_interrogate(session)
+    return search_filter(filt, session)
 
 
-def on_gallery() -> List:
-    return QData.get_image_dups()
+def on_gallery(session: Session) -> List:
+    return session.query.get_image_dups()
 
 
 def on_interrogate_image(
-    image: Image, name: str, filt: str, *settings
+    session: Session, image: Image, name: str, filt: str, *settings
 ) -> COMMON_OUTPUT:
-    apply_settings(*settings)
+    apply_settings(session, *settings)
 
     if image is None:
         return (None,) * 6 + ('No image selected',)
@@ -108,8 +107,8 @@ def on_interrogate_image(
     if interrogator is None:
         return (None,) * 6 + (f"'{html_esc(str(name))}': invalid interrogator",)
 
-    interrogator.interrogate_image(image)
-    return search_filter(filt)
+    interrogator.interrogate_image(image, session)
+    return search_filter(filt, session)
 
 
 def filter_parts(filt: str) -> List[str]:
@@ -133,13 +132,13 @@ def tag_link(tag: str, is_included: bool) -> str:
            f'{html_esc(tag)}</a>'
 
 
-def search_filter(filt: str) -> COMMON_OUTPUT:
+def search_filter(filt: str, session: Session) -> COMMON_OUTPUT:
     """ filters the tags and lost tags for the search field """
-    if It.output is None:
+    if session.output is None:
         # nothing was interrogated yet
         return (gr.update(),) * N_OUTPUTS
 
-    ratings, tags, lost, info = It.output
+    ratings, tags, lost, info = session.output
     if ratings is None:
         return (None,) * 6 + (info,)
 
@@ -151,21 +150,23 @@ def search_filter(filt: str) -> COMMON_OUTPUT:
     h_lost = ', '.join(tag_link(k, False) for k in lost.keys())
 
     text = list(tags.keys())
-    if QData.rating_tag:
-        text.append(QData.rating_tag)
+    if session.query.rating_tag:
+        text.append(session.query.rating_tag)
 
     return (', '.join(text), h_tags, h_lost, ratings, tags, lost, info)
 
 
-def move_selection(filt: str, current: str, is_rex: bool) -> Tuple[str, str]:
+def move_selection(
+    filt: str, current: str, session: Session, is_rex: bool
+) -> Tuple[str, str]:
     """ adds the visible tags to an input field, and clears the search """
     current = current or ''
-    if It.output is None or It.output[1] is None:
+    if session.output is None or session.output[1] is None:
         return (gr.update(), gr.update())
 
     existing = {x.strip() for x in current.split(',')}
     new = []
-    for tag in visible(It.output[1], filter_parts(filt)).keys():
+    for tag in visible(session.output[1], filter_parts(filt)).keys():
         if is_rex:
             # exclude tags are regular expressions
             tag = re_rex_special.sub(r'\\\1', tag)
@@ -181,12 +182,16 @@ def move_selection(filt: str, current: str, is_rex: bool) -> Tuple[str, str]:
     return ('', ', '.join(new))
 
 
-def move_selection_to_keep(filt: str, current: str) -> Tuple[str, str]:
-    return move_selection(filt, current, False)
+def move_selection_to_keep(
+    filt: str, current: str, session: Session
+) -> Tuple[str, str]:
+    return move_selection(filt, current, session, False)
 
 
-def move_selection_to_exclude(filt: str, current: str) -> Tuple[str, str]:
-    return move_selection(filt, current, True)
+def move_selection_to_exclude(
+    filt: str, current: str, session: Session
+) -> Tuple[str, str]:
+    return move_selection(filt, current, session, True)
 
 
 def on_ui_tabs():
@@ -198,6 +203,8 @@ def on_ui_tabs():
     tag_input = {}
 
     with gr.Blocks(analytics_enabled=False) as tagger_interface:
+        # gradio keeps a copy of this for every browser session
+        session = gr.State(Session())
         with gr.Row():
             with gr.Column(variant='panel'):
 
@@ -462,7 +469,7 @@ def on_ui_tabs():
 
         unload_all_models.click(fn=unload_interrogators, outputs=[info])
 
-        tab_gallery.select(fn=on_gallery, inputs=[], outputs=[gallery])
+        tab_gallery.select(fn=on_gallery, inputs=[session], outputs=[gallery])
 
         common_output = [tags, html_tags, discarded_tags, rating_confidences,
                          tag_confidences, excluded_tag_confidences, info]
@@ -472,19 +479,19 @@ def on_ui_tabs():
 
         # search input textbox
         for fun in [tag_search_selection.change, tag_search_selection.submit]:
-            fun(fn=search_filter, inputs=[tag_search_selection],
+            fun(fn=search_filter, inputs=[tag_search_selection, session],
                 outputs=common_output, show_progress='hidden')
 
         # buttons to move tags (right)
         mv_selection_to_keep.click(
             fn=move_selection_to_keep,
-            inputs=[tag_search_selection, tag_input["keep"]],
+            inputs=[tag_search_selection, tag_input["keep"], session],
             outputs=[tag_search_selection, tag_input["keep"]],
             show_progress='hidden')
 
         mv_selection_to_exclude.click(
             fn=move_selection_to_exclude,
-            inputs=[tag_search_selection, tag_input["exclude"]],
+            inputs=[tag_search_selection, tag_input["exclude"], session],
             outputs=[tag_search_selection, tag_input["exclude"]],
             show_progress='hidden')
 
@@ -499,11 +506,12 @@ def on_ui_tabs():
         # fires twice" workaround is not needed anymore
         for fun in [image_submit.click, image.upload]:
             fun(fn=gpu_call(on_interrogate_image),
-                inputs=[image] + common_input, outputs=common_output)
+                inputs=[session, image] + common_input,
+                outputs=common_output)
 
         batch_submit.click(fn=gpu_call(on_interrogate),
-                           inputs=[input_glob, output_dir, save_tags] +
-                           common_input,
+                           inputs=[session, input_glob, output_dir,
+                                   save_tags] + common_input,
                            outputs=common_output)
 
     # the id (and with it the keys in ui-config.json) differs from that of

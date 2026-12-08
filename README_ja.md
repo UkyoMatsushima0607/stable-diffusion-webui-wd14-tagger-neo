@@ -42,7 +42,9 @@
 
 *Save to tags files* にチェックがあると、画像ごとにタグを書いた `.txt` ファイルを作ります。保存先は画像と同じ場所か、*Output directory* を入力していればその下です。画面に出る結果は全画像の平均です。重複とみられる画像は *Gallery* タブに並びます。
 
-画像の読み込みと縮小は複数のスレッドで行い、WD v3 モデルには複数枚（8枚、*Settings* タブで変更可）をまとめて渡します。RTX 4090 と WD EVA02 Large v3 で約100万画素の画像200枚を処理したところ、毎秒12枚から約100枚になりました。
+画像の読み込みと縮小は、モデルが動いている間に複数のスレッドで進めます。RTX 4090 で約100万画素の画像200枚を処理したところ、WD EVA02 Large v3 で毎秒14枚から30枚に、WD14 MOAT v2 で毎秒15枚から59枚になりました。
+
+WD v3 モデルには複数枚をまとめて渡すこともできます（*Settings* タブの *Images the model is given at once*）。ただし効果は小さく、ビデオメモリを多く使います。WD EVA02 Large v3 では、4枚ずつにすると1枚ずつより10%速くなり、使用量は 2 GB から 3 GB に増えました。8枚ずつは4枚ずつより速くならず、4.8 GB を使いました。
 
 ### タブ上の設定
 
@@ -73,7 +75,7 @@
 | --- | --- |
 | Tag file output format: タグファイルの名前。`[name]`、`[extension]`、`[hash:<アルゴリズム>]`、`[output_extension]` が置き換えられます。 | `[name].[output_extension]` |
 | Maximum number of tags to be shown in the UI: 画面に表示するタグの最大数 | 100 |
-| Images the model is given at once: フォルダの一括解析でモデルに一度に渡す枚数。複数枚を受け取れるのは WD v3 モデルだけです。GPU のメモリが足りなくなる場合は下げてください。 | 8 |
+| Images the model is given at once: フォルダの一括解析でモデルに一度に渡す枚数。複数枚を受け取れるのは WD v3 モデルだけです。増やすと少し速くなり、ビデオメモリを多く使います。 | 1 |
 | Glob recursively with input directory pattern: 入力パターンを再帰的に展開する | オン |
 | Auto load and save JSON database: 一括解析の信頼度を出力先の `db.json` に保存し、次回はモデルを動かさずに済ませる | オフ |
 | Store images in database: 画像をデータベースに保持する | オフ |
@@ -195,6 +197,7 @@ Forge Neo で動かすための変更:
 - **DeepDanbooru モデル**と、TensorFlow が必要だった機能すべて。*huge batch query* モードと起動オプション `--deepdanbooru-projects-path` も含みます。対応するのは ONNX モデルだけになり、TensorFlow をインストールしなくなりました。
 - **API のキュー機能**（`queue` と `name_in_queue`）。解析は1リクエストに1レスポンスです。
 - WD14 v1 モデル。
+- オリジナル版の `shell_scripts` フォルダとコントリビューションガイド。
 
 動作が変わったもの:
 
@@ -211,7 +214,9 @@ Forge Neo で動かすための変更:
 - WD v3 モデル。
 - コピーボタン付きの *Tags* 欄。
 - API の `character_threshold`。
-- フォルダの一括解析で複数枚をまとめて処理。
+- フォルダの一括解析で画像を複数スレッドで読み込み、2〜4倍速くなりました。
+- 解析結果をブラウザのセッションごとに持ちます。オリジナル版は全体で1つを共有していたため、2つのタブや2人の利用者が互いの結果を見たり書き換えたりしていました。
+- WebUI なしで動くテスト: `python -m unittest discover -s tests -t .`
 - *Character tags first* と *Add the rating as a tag*。
 
 ## クレジット
